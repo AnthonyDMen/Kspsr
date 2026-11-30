@@ -163,7 +163,7 @@ def install_latest_release(folder):
     asset = assets[0]
     url = asset.get('browser_download_url', '')
     parsed = urllib.parse.urlparse(url)
-    if parsed.scheme != 'https' or parsed.hostname != 'github.com' or not parsed.path.startswith('/AnthonyDMen/KSPSR/releases/download/'):
+    if parsed.scheme != 'https' or parsed.hostname != 'github.com' or not parsed.path.lower().startswith('/anthonydmen/kspsr/releases/download/'):
         raise LauncherError('The GitHub release asset URL is invalid.')
     digest = asset.get('digest') or ''
     if not re.fullmatch(r'sha256:[0-9a-f]{64}', digest):

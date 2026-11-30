@@ -1,0 +1,23 @@
+name: Publish test build
+on:
+  push:
+    branches: [main]
+    paths:
+      - dist/kspsr-mod.zip
+      - dist/kspsr-launcher-linux.zip
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Publish the packaged test build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v0.1.${{ github.run_number }}" \
+            dist/kspsr-mod.zip dist/kspsr-launcher-linux.zip \
+            --title "KSPSR test build ${{ github.run_number }}" \
+            --notes "Development build for KSP 1.12.5. KSP is not included."
