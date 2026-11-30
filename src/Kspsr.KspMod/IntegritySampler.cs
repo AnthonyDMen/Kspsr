@@ -19,15 +19,18 @@ namespace Kspsr.KspMod
         }
         internal static string Hash(string root, string fileId)
         {
+            // Windows KSP uses KSP_x64_Data; Linux uses KSP_Data. Never accept
+            // a server-supplied path: the file IDs below remain fixed.
+            var dataFolder = Directory.Exists(Path.Combine(root, "KSP_x64_Data")) ? "KSP_x64_Data" : "KSP_Data";
             string[] parts;
-            if (fileId == "ksp-managed-assembly") parts = new[] { "KSP_Data", "Managed", "Assembly-CSharp.dll" };
+            if (fileId == "ksp-managed-assembly") parts = new[] { dataFolder, "Managed", "Assembly-CSharp.dll" };
             else if (fileId == "ksp-build-id") parts = new[] { "buildID.txt" };
-            else if (fileId == "ksp-assets") parts = new[] { "KSP_Data", "Managed", "KSPAssets.dll" };
-            else if (fileId == "ksp-firstpass") parts = new[] { "KSP_Data", "Managed", "Assembly-CSharp-firstpass.dll" };
-            else if (fileId == "unity-core") parts = new[] { "KSP_Data", "Managed", "UnityEngine.CoreModule.dll" };
-            else if (fileId == "unity-physics") parts = new[] { "KSP_Data", "Managed", "UnityEngine.PhysicsModule.dll" };
-            else if (fileId == "unity-engine") parts = new[] { "KSP_Data", "Managed", "UnityEngine.dll" };
-            else if (fileId == "unity-ui") parts = new[] { "KSP_Data", "Managed", "UnityEngine.UI.dll" };
+            else if (fileId == "ksp-assets") parts = new[] { dataFolder, "Managed", "KSPAssets.dll" };
+            else if (fileId == "ksp-firstpass") parts = new[] { dataFolder, "Managed", "Assembly-CSharp-firstpass.dll" };
+            else if (fileId == "unity-core") parts = new[] { dataFolder, "Managed", "UnityEngine.CoreModule.dll" };
+            else if (fileId == "unity-physics") parts = new[] { dataFolder, "Managed", "UnityEngine.PhysicsModule.dll" };
+            else if (fileId == "unity-engine") parts = new[] { dataFolder, "Managed", "UnityEngine.dll" };
+            else if (fileId == "unity-ui") parts = new[] { dataFolder, "Managed", "UnityEngine.UI.dll" };
             else throw new ArgumentException("Unsupported integrity sample.");
             var path = Path.GetFullPath(root);
             foreach (var part in parts)

@@ -12,6 +12,7 @@ import zipfile
 import re
 import urllib.request
 import urllib.parse
+import csv
 
 MARKER = '.kspsr-instance.json'
 EXCLUDED_ROOT = {'saves', 'CKAN', 'Plugins', 'Screenshots', 'UserLoadingScreens', 'KSP.log', 'output_log.txt', 'PartDatabase.cfg', 'settings.cfg', MARKER}
@@ -24,17 +25,19 @@ class LauncherError(Exception):
     pass
 
 def game_executable(folder):
-    for name in ('KSP.x86_64', 'KSP_x64.exe'):
+    names = ('KSP_x64.exe',) if sys.platform == 'win32' else ('KSP.x86_64',)
+    for name in names:
         path = folder / name
         if path.is_file():
             return path
-    raise LauncherError('Select a KSP 1 installation containing KSP.x86_64 or KSP_x64.exe.')
+    raise LauncherError('Select a KSP 1 installation for this operating system.')
 
 def check_source(folder):
     folder = Path(folder).expanduser().resolve(strict=True)
     game_executable(folder)
-    if not (folder / 'GameData' / 'Squad').is_dir() or not (folder / 'KSP_Data').is_dir():
-        raise LauncherError('This folder is missing KSP_Data or stock GameData/Squad.')
+    data_name = 'KSP_x64_Data' if sys.platform == 'win32' else 'KSP_Data'
+    if not (folder / 'GameData' / 'Squad').is_dir() or not (folder / data_name).is_dir():
+        raise LauncherError('This folder is missing ' + data_name + ' or stock GameData/Squad.')
     if (folder / MARKER).exists():
         raise LauncherError('Choose your original KSP installation as the source, not a KSPSR instance.')
     return folder
@@ -54,6 +57,15 @@ def instance(folder):
     return folder
 
 def game_running(folder):
+    if sys.platform == 'win32':
+        # Conservatively block updates while any Windows KSP instance is open.
+        # This avoids replacing a DLL when process paths are inaccessible.
+        try:
+            output = subprocess.check_output(['tasklist', '/FO', 'CSV', '/NH', '/FI', 'IMAGENAME eq KSP_x64.exe'],
+                text=True, errors='replace', timeout=10, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        except (OSError, subprocess.SubprocessError) as error:
+            raise LauncherError('Could not check whether KSP is running. Close KSP and retry.') from error
+        return any(row and row[0].strip().lower() == 'ksp_x64.exe' for row in csv.reader(output.splitlines()))
     proc = Path('/proc')
     if not proc.is_dir():
         return False
@@ -190,16 +202,24 @@ def launch(folder):
         raise LauncherError('Install the KSPSR mod ZIP before launching.')
     if game_running(folder):
         raise LauncherError('This KSPSR instance is already running.')
-    return subprocess.Popen([str(game_executable(folder))], cwd=str(folder), start_new_session=True)
+    options = {} if sys.platform == 'win32' else {'start_new_session': True}
+    return subprocess.Popen([str(game_executable(folder))], cwd=str(folder), **options)
+
+def default_source():
+    if sys.platform == 'win32':
+        # Steam's default path; non-default libraries can be selected with Browse.
+        candidate = Path(os.environ.get('PROGRAMFILES(X86)', r'C:\Program Files (x86)')) / 'Steam/steamapps/common/Kerbal Space Program'
+    else:
+        candidate = Path.home() / '.steam/steam/steamapps/common/Kerbal Space Program'
+    return str(candidate) if candidate.is_dir() else ''
 
 def main():
     import threading
     import tkinter as tk
     from tkinter import filedialog, messagebox, ttk
     root = tk.Tk(); root.title('KSPSR Launcher'); root.geometry('760x350'); root.minsize(700, 300)
-    steam_game = Path.home() / '.steam/steam/steamapps/common/Kerbal Space Program'
-    source = tk.StringVar(value=str(steam_game) if steam_game.is_dir() else '')
-    target = tk.StringVar(value=str(Path.home() / 'Games' / 'KSPSR'))
+    source = tk.StringVar(value=default_source())
+    target = tk.StringVar(value=str(Path.home() / ('Documents' if sys.platform == 'win32' else 'Games') / 'KSPSR'))
     package = tk.StringVar(); status = tk.StringVar(value='Choose your installed KSP folder and a new instance folder.')
     frame = ttk.Frame(root, padding=18); frame.pack(fill='both', expand=True)
     frame.columnconfigure(1, weight=1)
@@ -248,4 +268,7 @@ def main():
     root.mainloop()
 
 if __name__ == '__main__':
+    if sys.argv[1:] == ['--self-test']:
+        # The packaged launcher can be smoke-tested without opening a window.
+        raise SystemExit(0)
     main()

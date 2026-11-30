@@ -5,19 +5,48 @@ on:
     paths:
       - dist/kspsr-mod.zip
       - dist/kspsr-launcher-linux.zip
+      - launcher/kspsr_launcher.py
+      - launcher/README-windows.txt
+      - tests/test_launcher.py
+      - .github/workflows/release.yml
   workflow_dispatch:
 permissions:
   contents: write
 jobs:
+  windows-launcher:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Test launcher on Windows
+        run: python tests/test_launcher.py
+      - name: Build Windows launcher
+        run: |
+          python -m pip install pyinstaller==6.11.1
+          python -m PyInstaller --onefile --windowed --name KSPSR-Launcher launcher/kspsr_launcher.py
+          $process = Start-Process -FilePath .\dist\KSPSR-Launcher.exe -ArgumentList '--self-test' -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Launcher self-test failed: $($process.ExitCode)" }
+          Compress-Archive -Path dist/KSPSR-Launcher.exe,launcher/README-windows.txt -DestinationPath kspsr-launcher-windows.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-launcher
+          path: kspsr-launcher-windows.zip
+          if-no-files-found: error
   release:
+    needs: windows-launcher
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-launcher
       - name: Publish the packaged test build
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "v0.1.${{ github.run_number }}" \
-            dist/kspsr-mod.zip dist/kspsr-launcher-linux.zip \
+            dist/kspsr-mod.zip dist/kspsr-launcher-linux.zip kspsr-launcher-windows.zip \
             --title "KSPSR test build ${{ github.run_number }}" \
-            --notes "Development build for KSP 1.12.5. KSP is not included."
+            --notes "Development build for KSP 1.12.5. KSP is not included. Windows online verification is not yet supported."
