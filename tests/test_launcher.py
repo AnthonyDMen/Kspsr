@@ -77,7 +77,8 @@ class LauncherChecks(unittest.TestCase):
         with patch.object(launcher, 'game_running', return_value=False), patch.object(launcher.subprocess, 'Popen') as start:
             launcher.launch(self.target)
             options = {} if sys.platform == 'win32' else {'start_new_session': True}
-            start.assert_called_once_with([str(self.target / self.exe)], cwd=str(self.target), **options)
+            resolved = self.target.resolve()
+            start.assert_called_once_with([str(resolved / self.exe)], cwd=str(resolved), **options)
     def test_windows_process_detection_fails_closed(self):
         with patch.object(launcher.sys, 'platform', 'win32'), patch.object(launcher.subprocess, 'check_output', return_value='"KSP_x64.exe","123","Console","1","1,000 K"\n'):
             self.assertTrue(launcher.game_running(self.target))
