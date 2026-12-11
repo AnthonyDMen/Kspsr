@@ -266,41 +266,35 @@ namespace Kspsr.KspMod
             return field != null && field.FieldType == typeof(bool) && (bool)field.GetValue(target);
         }
 
-        public IEnumerator StartAuthorized(ChallengeParameters parameters, string apiUrl, string participant, string accountToken, AccountIdentity account, Action<string> done)
+        public IEnumerator StartAuthorized(string challengeId, int challengeVersion, string apiUrl, string accountToken, AccountIdentity account, Action<string> done)
         {
             if (HasRun) { done("Finish or abandon the current run first."); yield break; }
             matchRun = false;
             matchRoundEndPending = false;
             if (!OnlineSettings.ValidToken(accountToken) || account == null || string.IsNullOrEmpty(account.userId) || string.IsNullOrEmpty(account.username))
             { done("Connect a pilot account in Settings before starting an online run."); yield break; }
-            participant = account.username;
-            if (parameters == null || !ValidName((participant ?? "").Trim(), 48)) { done("Enter a valid pilot name and fetch a seed first."); yield break; }
+            if (!ValidName(account.username.Trim(), 48)) { done("Connect a valid pilot account before starting an online run."); yield break; }
             var clickedAtUtc = UtcNow();
             var attemptTimer = Stopwatch.StartNew();
             authorizingAttempt = true;
             RankedApiClient issuer = null;
             try
             {
-                ChallengeParameters displayed = null;
                 string preflightError = null;
                 try
                 {
-                    // Pin every value/name/URL at the click, independent of UI
-                    // edits during the asynchronous server authorization.
-                    displayed = WireJson.FromJson<ChallengeParameters>(WireJson.ToJson(parameters));
-                    participant = participant.Trim();
                     issuer = new RankedApiClient(apiUrl, accountToken);
                 }
                 catch (Exception exception) { preflightError = AttemptClientPolicy.SafeError(exception.Message); }
                 if (preflightError != null) { done(preflightError); yield break; }
                 ApiReply<AttemptIssued> response = null;
-                yield return issuer.CreateAttempt(displayed, participant, ClientVersion, result => response = result);
+                yield return issuer.CreateAttempt(challengeId, challengeVersion, account.username, ClientVersion, result => response = result);
                 if (response == null || !response.Success) { done(response == null ? "Attempt authorization was interrupted." : response.Error); yield break; }
                 var issued = response.Value;
                 if (!AttemptClientPolicy.SameOnlineAccount(issued, account))
                 { QueueDiscard(issued, apiUrl); done("Server did not authorize this attempt for the connected pilot account."); yield break; }
-                if (!AttemptClientPolicy.SameParameters(displayed, issued.parameters))
-                { QueueDiscard(issued, apiUrl); done("The server's attempt setup differs from the displayed seed. Refresh limits and try again."); yield break; }
+                if (issued.parameters == null || issued.parameters.challengeId != challengeId || issued.parameters.challengeVersion != challengeVersion)
+                { QueueDiscard(issued, apiUrl); done("The server's attempt setup differs from the selected challenge."); yield break; }
                 currentAccountToken = accountToken;
                 currentAccount = account;
                 done(StartRun(issued, apiUrl, issued.account.username, clickedAtUtc, attemptTimer, false));
@@ -1886,7 +1880,7 @@ namespace Kspsr.KspMod
             }
             catch (Exception exception) { diskError = "Cannot read challenge marker: " + exception.Message; ignoredFolder = folder; }
         }
-        public string RestartSameSeed()
+        private string RestartSoloRun()
         {
             if (run == null || run.retained || !InRunSave) return "No active challenge attempt can be restarted right now.";
             if (!run.offline) QueueDiscard(currentAttempt, run.apiUrl);
@@ -1897,7 +1891,7 @@ namespace Kspsr.KspMod
             restartOffline = run.offline;
             restartAfterDiscard = true;
             run.state = "discarding";
-            run.invalidReason = "Pilot requested a fresh attempt on the same seed.";
+            run.invalidReason = run.offline ? "Pilot requested a practice restart on the same seed." : "Pilot requested a new official attempt.";
             timer.Stop();
             SaveLocal();
             discardAfterScene = true;
@@ -2054,10 +2048,10 @@ namespace Kspsr.KspMod
                         var error = StartOffline(savedParameters, savedParticipant);
                         if (error != null) { diskError = "Same-seed restart could not start: " + error; if (ChallengePanel.Instance != null) ChallengePanel.Instance.ShowMessage(diskError); }
                     }
-                    else StartCoroutine(StartAuthorized(savedParameters, savedApiUrl, savedParticipant, savedAccountToken, savedAccount, error =>
+                    else StartCoroutine(StartAuthorized(savedParameters.challengeId, savedParameters.challengeVersion, savedApiUrl, savedAccountToken, savedAccount, error =>
                     {
                         if (error == null) return;
-                        diskError = "Same-seed restart could not start: " + error;
+                        diskError = "New official run could not start: " + error;
                         UnityEngine.Debug.LogError("[KSPSR] " + diskError);
                         if (ChallengePanel.Instance != null) ChallengePanel.Instance.ShowMessage(diskError);
                     }));
@@ -2231,12 +2225,14 @@ namespace Kspsr.KspMod
             Text(matchRun ? "A forfeit gives your opponent the win."
                 : HasCompletion
                 ? "Restart/exit cancels pending retries. A request already sent may have reached the server. Exiting discards the local save; Retain converts it to normal Sandbox."
-                : "Restart this seed at any time for a fresh blank VAB. Restart discards this attempt and makes no submission. Exiting discards the one-off save; Retain converts it to a normal Sandbox save.");
+                : run.offline
+                    ? "Restart this seed for a fresh blank VAB. Exiting discards the one-off save. Retain converts it to a normal Sandbox save."
+                    : "Starting a new official attempt discards this attempt and draws a server seed. Retain converts this save to a normal Sandbox save.");
             if (!run.retained)
             {
                 GUI.enabled = true; // End/restart cancels request or backoff; retry itself stays serialized above.
-                if (!matchRun && GUILayout.Button("Restart same seed (discard this attempt)"))
-                { var restartError = RestartSameSeed(); if (restartError != null) diskError = restartError; }
+                if (!matchRun && GUILayout.Button(run.offline ? "Restart same seed (discard this attempt)" : "New official attempt (random seed)"))
+                { var restartError = RestartSoloRun(); if (restartError != null) diskError = restartError; }
                 if (matchRun && (Running || matchResetPending || run.state == "invalid"))
                 {
                     GUI.enabled = !busy;

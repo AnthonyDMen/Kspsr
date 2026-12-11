@@ -1,5 +1,7 @@
 name: Publish test build
 on:
+  pull_request:
+    branches: [main]
   push:
     branches: [main]
     paths:
@@ -11,7 +13,7 @@ on:
       - .github/workflows/release.yml
   workflow_dispatch:
 permissions:
-  contents: write
+  contents: read
 jobs:
   windows-launcher:
     runs-on: windows-latest
@@ -35,8 +37,11 @@ jobs:
           path: kspsr-launcher-windows.zip
           if-no-files-found: error
   release:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     needs: windows-launcher
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -49,4 +54,4 @@ jobs:
           gh release create "v0.1.${{ github.run_number }}" \
             dist/kspsr-mod.zip dist/kspsr-launcher-linux.zip kspsr-launcher-windows.zip \
             --title "KSPSR test build ${{ github.run_number }}" \
-            --notes "Development build for KSP 1.12.5. KSP is not included. Windows online verification is not yet supported."
+            --notes "Development build for KSP 1.12.5. Official solo play requires a server running the matching seed policy. Windows official integrity verification is not yet supported."
