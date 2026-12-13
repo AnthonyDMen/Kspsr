@@ -2,7 +2,6 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Text;
-using System.Globalization;
 using UnityEngine;
 using UnityEngine.Networking;
 
@@ -69,10 +68,10 @@ namespace Kspsr.KspMod
         public IEnumerator MatchAttempt(string id, string version, Action<ApiReply<AttemptIssued>> done)
         { return Send("POST", "/api/v1/matches/" + Uri.EscapeDataString(id) + "/attempt", WireJson.ToJson(new MatchAttemptRequest { clientVersion = version }), done, true); }
 
-        public IEnumerator CreateAttempt(ChallengeParameters parameters, string participantLabel, string clientVersion, Action<ApiReply<AttemptIssued>> done)
+        public IEnumerator CreateAttempt(string challengeId, int challengeVersion, string participantLabel, string clientVersion, Action<ApiReply<AttemptIssued>> done)
         {
-            var request = new AttemptRequest { challengeId = parameters.challengeId, challengeVersion = parameters.challengeVersion,
-                participantLabel = participantLabel, clientVersion = clientVersion, seed = parameters.seed, checkpointed = true };
+            var request = new AttemptRequest { challengeId = challengeId, challengeVersion = challengeVersion,
+                participantLabel = participantLabel, clientVersion = clientVersion, checkpointed = true };
             return Send("POST", "/api/v1/attempts", WireJson.ToJson(request), done, true);
         }
 
@@ -87,12 +86,6 @@ namespace Kspsr.KspMod
         { return Send("POST", "/api/v1/attempts/" + Uri.EscapeDataString(attemptId) + "/integrity/challenge", WireJson.ToJson(new IntegrityChallengeRequest { credential = credential }), done); }
         internal IEnumerator IntegrityRespond(string attemptId, string challengeId, string frozenJson, Action<ApiReply<IntegrityReceipt>> done)
         { return Send("POST", "/api/v1/attempts/" + Uri.EscapeDataString(attemptId) + "/integrity/challenges/" + Uri.EscapeDataString(challengeId) + "/response", frozenJson, done); }
-
-        public IEnumerator Parameters(string id, int version, int? seed, Action<ApiReply<ChallengeParameters>> done)
-        {
-            var query = seed.HasValue ? "?seed=" + seed.Value.ToString(CultureInfo.InvariantCulture) : "";
-            return Send("GET", ChallengePath(id, version) + "/parameters" + query, null, done);
-        }
 
         public static string MetricsJson(object metrics)
         {

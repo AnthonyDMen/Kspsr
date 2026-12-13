@@ -11,7 +11,6 @@ namespace Kspsr.KspMod
         public int challengeVersion;
         public string participantLabel;
         public string clientVersion;
-        public int seed;
         public bool checkpointed;
     }
     [Serializable] public sealed class AttemptIssued

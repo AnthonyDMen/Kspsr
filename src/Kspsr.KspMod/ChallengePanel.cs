@@ -198,47 +198,28 @@ namespace Kspsr.KspMod
             board = result.Value;
         }
 
-        private IEnumerator LoadParameters()
+        private void LoadPracticeParameters()
         {
             parameters = null;
             setupError = "";
             int seed;
-            int? requested = null;
-            if (seedText.Trim().Length > 0)
+            if (string.IsNullOrWhiteSpace(seedText)) seed = OfflineCatalog.RandomSeed();
+            else if (!int.TryParse(seedText, out seed) || seed < 0)
             {
-                if (!int.TryParse(seedText, out seed) || seed < 0) { message = "Seed must be a non-negative int32 or blank."; yield break; }
-                requested = seed;
+                message = "Seed must be a non-negative int32 or blank.";
+                return;
             }
-            if (!onlineMode)
+            try
             {
-                try
-                {
-                    parameters = OfflineCatalog.Parameters(selected.id, requested ?? OfflineCatalog.RandomSeed());
-                    seedText = parameters.seed.ToString();
-                    message = "Offline practice limits ready. No server submission or authentication.";
-                    if (selected.id == "first-dock") setupError = DockingTargetSetup.CheckAvailability(parameters) ?? "";
-                }
-                catch (Exception exception) { parameters = null; message = "Could not prepare offline challenge: " + AttemptClientPolicy.SafeError(exception.Message); }
-                yield break;
+                parameters = OfflineCatalog.Parameters(selected.id, seed);
+                message = "Offline practice limits ready.";
+                if (selected.id == "first-dock") setupError = DockingTargetSetup.CheckAvailability(parameters) ?? "";
             }
-            busy = true;
-            ApiReply<ChallengeParameters> reply = null;
-            yield return client.Parameters(selected.id, selected.version, requested, value => reply = value);
-            if (reply.Success)
+            catch (Exception exception)
             {
-                parameters = reply.Value;
-                seedText = parameters.seed.ToString();
-                message = "Limits ready. Start Run begins the real clock.";
-                if (parameters.challengeId != selected.id || parameters.challengeVersion != selected.version)
-                { parameters = null; message = "API parameters do not match the selected challenge."; }
-                else if (selected.id == "first-dock")
-                {
-                    try { setupError = DockingTargetSetup.CheckAvailability(parameters) ?? ""; }
-                    catch (Exception exception) { setupError = "First to Dock target asset could not be checked: " + exception.Message; }
-                }
+                parameters = null;
+                message = "Could not prepare offline challenge: " + AttemptClientPolicy.SafeError(exception.Message);
             }
-            else message = reply.Error;
-            busy = false;
         }
 
         public void ShowMessage(string value) { message = value ?? ""; visible = true; }
@@ -356,6 +337,31 @@ namespace Kspsr.KspMod
             }
             bool docking = selected.id == "first-dock";
             if (selected.id != "mun-flag" && !docking) { Text("Starting this challenge is not supported by this development build."); return; }
+            if (onlineMode) Text("The server draws a random seed when you start. Your seed and limits appear in the VAB.");
+            else DrawPracticeSeed(docking);
+            Text("Fresh VAB · base-game parts · no prebuilt craft or reverts.");
+            if (showChallengeDetails) Text("Launch requires a valid craft within budget and delta-v limits. Live runs require a server connection.");
+            var controller = ChallengeRunController.Instance;
+            GUI.enabled = !busy && controller != null && !controller.HasRun &&
+                (onlineMode ? connectedAccount != null : parameters != null && setupError.Length == 0);
+            if (GUILayout.Button(onlineMode ? "Start official run" : "Start practice run"))
+            {
+                if (onlineMode) StartCoroutine(StartAuthorized(controller));
+                else
+                {
+                    SaveParticipant();
+                    var error = controller.StartOffline(parameters, participant);
+                    message = error ?? "Starting offline practice…";
+                    if (error == null) visible = false;
+                }
+            }
+            GUI.enabled = true;
+            if (controller == null) Text("Challenge controller is not ready.");
+            else if (controller.HasRun) Text("Finish or abandon the current run before starting another.");
+        }
+
+        private void DrawPracticeSeed(bool docking)
+        {
             GUI.enabled = !busy;
             Text("Seed (blank draws a new seed)");
             var editedSeed = GUILayout.TextField(seedText, 10);
@@ -364,9 +370,9 @@ namespace Kspsr.KspMod
                 seedText = editedSeed;
                 parameters = null;
                 setupError = "";
-                message = "Fetch limits for the edited seed before starting.";
+                message = "Preview the limits for this seed before starting.";
             }
-            if (GUILayout.Button("Fetch seeded run limits")) StartCoroutine(LoadParameters());
+            if (GUILayout.Button("Preview practice limits")) LoadPracticeParameters();
             GUI.enabled = true;
             if (parameters != null)
             {
@@ -378,35 +384,17 @@ namespace Kspsr.KspMod
                     if (showChallengeDetails) Text("Target phase " + (parameters.targetMeanAnomalyAtEpochRad * 180 / Math.PI).ToString("F0") + "° | Compatible ports: " + parameters.targetCompatiblePortCount + ". Target cost is excluded from your budget.");
                 }
             }
-            else Text("Fetch seeded limits to enable Start Run.");
+            else Text("Preview the limits before starting practice.");
             if (setupError.Length > 0) Text(setupError);
-            Text("Fresh VAB · base-game parts · no prebuilt craft or reverts.");
-            if (showChallengeDetails) Text("Launch requires a valid craft within budget and delta-v limits. Live runs require a server connection.");
-            var controller = ChallengeRunController.Instance;
-            GUI.enabled = !busy && parameters != null && setupError.Length == 0 && controller != null && !controller.HasRun && (!onlineMode || connectedAccount != null);
-            if (GUILayout.Button(onlineMode ? "Start live run" : "Start practice run"))
-            {
-                SaveParticipant();
-                if (onlineMode) StartCoroutine(StartAuthorized(controller));
-                else
-                {
-                    var error = controller.StartOffline(parameters, participant);
-                    message = error ?? "Starting offline practice…";
-                    if (error == null) visible = false;
-                }
-            }
-            GUI.enabled = true;
-            if (controller == null) Text("Challenge controller is not ready.");
-            else if (controller.HasRun) Text("Finish or abandon the current run before starting another.");
         }
 
         private IEnumerator StartAuthorized(ChallengeRunController controller)
         {
             busy = true;
-            message = "Authorizing the selected seed…";
+            message = "Requesting an official attempt…";
             try
             {
-                yield return controller.StartAuthorized(parameters, apiUrl, participant, token, connectedAccount, error =>
+                yield return controller.StartAuthorized(selected.id, selected.version, apiUrl, token, connectedAccount, error =>
                 {
                     message = error ?? "Starting isolated challenge save…";
                     if (error == null) visible = false;
