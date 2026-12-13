@@ -2,6 +2,14 @@
 
 KSPSR is a Kerbal Space Program 1 mod for timed challenges. It supports offline practice and online server-connected runs. KSP is not included.
 
+## Downloads
+
+Get the mod or an optional launcher from the [latest GitHub release](https://github.com/AnthonyDMen/Kspsr/releases/latest).
+
+- [Manual mod ZIP](https://github.com/AnthonyDMen/Kspsr/releases/latest/download/kspsr-mod.zip) for an existing KSP 1.12.5 installation.
+- [Linux launcher](https://github.com/AnthonyDMen/Kspsr/releases/latest/download/kspsr-launcher-linux.zip) requires Python 3 with Tk.
+- [Windows launcher](https://github.com/AnthonyDMen/Kspsr/releases/latest/download/kspsr-launcher-windows.zip) includes a standalone executable. Official online verification currently uses the Linux Steam baseline.
+
 ## Build
 
 The mod targets .NET Framework 4.7.2. Set `KSP_MANAGED_PATH` to your own KSP 1.12.5 `KSP_Data/Managed` folder, then build `src/Kspsr.KspMod/Kspsr.KspMod.csproj` with a compatible .NET SDK. Game assemblies are local references and are not redistributed.
@@ -10,6 +18,6 @@ The Linux launcher requires Python 3 with Tk. Open `launcher/kspsr_launcher.py` 
 
 This is a development build. Server checks evaluate submitted observations; they do not independently verify game physics or prove the client is unmodified.
 
-## Test releases
+## Packaging
 
-The `dist/` ZIPs are published to a versioned GitHub Release by the repository workflow when either ZIP changes on `main`. Build the mod against your local KSP assemblies and package only the KSPSR DLL as `dist/kspsr-mod.zip`; package the launcher script and its README as `dist/kspsr-launcher-linux.zip`. Never add KSP game files, account tokens, saves, or server certificates. The launcher uses GitHub's latest release and checks its SHA-256 asset digest before installing.
+The release workflow publishes the mod ZIP and both launchers. Build the mod against your local KSP assemblies and package only the KSPSR DLL and installation instructions in `dist/kspsr-mod.zip`. Package the Linux launcher script and its README in `dist/kspsr-launcher-linux.zip`. GitHub Actions tests, builds, and packages the Windows launcher. The launchers verify the SHA-256 digest of the mod ZIP before installing it.
