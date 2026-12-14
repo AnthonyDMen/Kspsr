@@ -6,9 +6,11 @@ KSPSR is a Kerbal Space Program 1 mod for timed challenges. It supports offline 
 
 Get the mod or an optional launcher from the [latest GitHub release](https://github.com/AnthonyDMen/Kspsr/releases/latest).
 
-- [Manual mod ZIP](https://github.com/AnthonyDMen/Kspsr/releases/latest/download/kspsr-mod.zip) for an existing KSP 1.12.5 installation.
+- [Manual mod ZIP](https://github.com/AnthonyDMen/Kspsr/releases/latest/download/kspsr-mod.zip). Extract it and copy `GameData/KSPSR` into a clean KSP 1.12.5 game’s `GameData` folder. Launch that copy of KSP and open KSPSR on the main menu.
 - [Linux launcher](https://github.com/AnthonyDMen/Kspsr/releases/latest/download/kspsr-launcher-linux.zip) requires Python 3 with Tk.
 - [Windows launcher](https://github.com/AnthonyDMen/Kspsr/releases/latest/download/kspsr-launcher-windows.zip) includes a standalone executable. Official online verification currently uses the Linux Steam baseline.
+
+Official solo and head-to-head runs require KSP 1.12.5.3190 on Linux Steam with KSPSR as the only mod. Stock DLC can stay installed. Offline practice works on Windows and does not apply the official clean-install check.
 
 ## Build
 

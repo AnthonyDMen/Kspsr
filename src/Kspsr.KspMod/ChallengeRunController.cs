@@ -16,7 +16,7 @@ namespace Kspsr.KspMod
         private const string Prefix = "KSPSR-Mun-";
         private const string DockPrefix = "KSPSR-Dock-";
         private const string Marker = "kspsr-run.json";
-        public const string ClientVersion = "kspsr-dev";
+        public const string ClientVersion = "kspsr-dev-clean-install-v1";
         private LocalRun run;
         private DockCandidate dockCandidate;
         private sealed class DockCandidate
@@ -266,6 +266,22 @@ namespace Kspsr.KspMod
             return field != null && field.FieldType == typeof(bool) && (bool)field.GetValue(target);
         }
 
+        internal static string OfficialInstallError()
+        {
+            var root = KSPUtil.ApplicationRootPath;
+            if (Application.platform != RuntimePlatform.LinuxPlayer || ObservedGameVersion() != "1.12.5.3190" || IntegritySampler.Storefront(root) != "steam")
+                return "Official runs require KSP 1.12.5.3190 on Linux Steam. Offline practice is available.";
+
+            var error = CleanInstall.CheckGameData(root);
+            if (error != null) return error;
+            foreach (var loaded in AssemblyLoader.loadedAssemblies)
+            {
+                if (loaded.assembly != null && !CleanInstall.IsAllowedGameDataAssembly(Path.Combine(root, "GameData"), loaded.assembly.Location))
+                    return "Official runs blocked: another game mod is still loaded. Use a clean KSP copy with KSPSR only, then restart KSP.";
+            }
+            return null;
+        }
+
         public IEnumerator StartAuthorized(string challengeId, int challengeVersion, string apiUrl, string accountToken, AccountIdentity account, Action<string> done)
         {
             if (HasRun) { done("Finish or abandon the current run first."); yield break; }
@@ -274,6 +290,8 @@ namespace Kspsr.KspMod
             if (!OnlineSettings.ValidToken(accountToken) || account == null || string.IsNullOrEmpty(account.userId) || string.IsNullOrEmpty(account.username))
             { done("Connect a pilot account in Settings before starting an online run."); yield break; }
             if (!ValidName(account.username.Trim(), 48)) { done("Connect a valid pilot account before starting an online run."); yield break; }
+            var installError = OfficialInstallError();
+            if (installError != null) { done(installError); yield break; }
             var clickedAtUtc = UtcNow();
             var attemptTimer = Stopwatch.StartNew();
             authorizingAttempt = true;
@@ -394,6 +412,8 @@ namespace Kspsr.KspMod
             if (HasActiveRun) return "Finish or abandon the current run first.";
             if (!offline)
             {
+                var installError = OfficialInstallError();
+                if (installError != null) { QueueDiscard(attempt, apiUrl); return installError; }
                 try { AttemptClientPolicy.ValidateIssued(attempt); }
                 catch (FormatException) { return "The server could not authorize this attempt. Refresh the API and try again."; }
             }
@@ -1903,6 +1923,8 @@ namespace Kspsr.KspMod
         private IEnumerator ResetMatchAttempt()
         {
             if (busy || !matchRun || run == null || currentAttempt == null || currentAccount == null) yield break;
+            var installError = OfficialInstallError();
+            if (installError != null) { diskError = installError; yield break; }
             busy = true;
             matchResetPending = true;
             confirmForfeit = false;
