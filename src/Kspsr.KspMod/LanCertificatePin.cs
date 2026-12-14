@@ -8,7 +8,13 @@ namespace Kspsr.KspMod
     {
         private readonly string expected;
         private LanCertificatePin(string value) { expected = value; }
-        protected override bool ValidateCertificate(byte[] certificateData) { return LanCertificatePinPolicy.Matches(certificateData, expected); }
+        internal volatile bool Rejected;
+        protected override bool ValidateCertificate(byte[] certificateData)
+        {
+            if (LanCertificatePinPolicy.Matches(certificateData, expected)) return true;
+            Rejected = true;
+            return false;
+        }
         internal static LanCertificatePin For(string root, string baseUrl)
         {
             var pin = LanCertificatePinPolicy.Read(root, baseUrl);

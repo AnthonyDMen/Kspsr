@@ -98,12 +98,13 @@ namespace Kspsr.KspMod
         {
             if (disposed) { done(new ApiReply<T> { Error = "API client was closed." }); yield break; }
             UnityWebRequest request = null;
+            LanCertificatePin lanPin = null;
             AsyncOperation operation = null;
             string setupError = null;
             try
             {
                 request = new UnityWebRequest(baseUrl + path, method);
-                var lanPin = LanCertificatePin.For(KSPUtil.ApplicationRootPath, baseUrl);
+                lanPin = LanCertificatePin.For(KSPUtil.ApplicationRootPath, baseUrl);
                 if (lanPin != null) { request.certificateHandler = lanPin; request.redirectLimit = 0; }
                 request.downloadHandler = new DownloadHandlerBuffer();
                 request.timeout = 10;
@@ -134,6 +135,8 @@ namespace Kspsr.KspMod
                     reply.TransientFailure = SubmissionRetryPolicy.Transient(request.responseCode, request.isNetworkError);
                     reply.RetryAfterSeconds = SubmissionRetryPolicy.RetryAfter(request.GetResponseHeader("Retry-After"), DateTimeOffset.UtcNow);
                     reply.Error = request.responseCode == 0 ? "Connection failed: " + request.error : "API returned HTTP " + request.responseCode + ".";
+                    if (request.responseCode == 0 && lanPin != null && lanPin.Rejected)
+                        reply.Error = "The LAN server certificate does not match this install. Download the current LAN mod ZIP from your server and restart KSP.";
                     if (request.responseCode != 0)
                     {
                         try

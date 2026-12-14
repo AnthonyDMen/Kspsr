@@ -26,6 +26,7 @@ namespace Kspsr.KspMod
         private string participant = "Local pilot";
         private string settingsPath;
         private string tokenPath;
+        private string packagedServerUrl;
         private string token = "";
         private string draftToken = "";
         private string draftUrl = "http://127.0.0.1:5080";
@@ -61,6 +62,8 @@ namespace Kspsr.KspMod
             {
                 var path = Path.Combine(KSPUtil.ApplicationRootPath, "GameData/KSPSR/PluginData/settings.cfg");
                 settingsPath = path;
+                packagedServerUrl = LanCertificatePinPolicy.PackagedOrigin(KSPUtil.ApplicationRootPath);
+                if (packagedServerUrl != null) apiUrl = packagedServerUrl;
                 tokenPath = Path.Combine(KSPUtil.ApplicationRootPath, "GameData/KSPSR/PluginData/online-token.txt");
                 if (File.Exists(path))
                 {
@@ -119,10 +122,10 @@ namespace Kspsr.KspMod
             { connection = "Account required"; message = "Enter a server URL and account token in Settings."; busy = false; yield break; }
             ApiReply<Health> health = null;
             yield return client.Ready(reply => health = reply);
-            if (!health.Success || health.Value.apiVersion != "1" || health.Value.status != "ready")
+            if (health == null || !health.Success || health.Value.apiVersion != "1" || health.Value.status != "ready")
             {
                 connection = "Unavailable";
-                message = health.Error ?? "API is not ready or uses an unsupported contract.";
+                message = health == null ? "Server connection was interrupted." : (health.Error ?? "API is not ready or uses an unsupported contract.");
                 busy = false;
                 yield break;
             }
@@ -728,10 +731,12 @@ namespace Kspsr.KspMod
             {
                 Text("Server URL");
                 draftUrl = GUILayout.TextField(draftUrl, 256);
+                if (packagedServerUrl != null && !string.Equals(draftUrl, packagedServerUrl, StringComparison.OrdinalIgnoreCase)
+                    && GUILayout.Button("Use LAN ZIP server address")) draftUrl = packagedServerUrl;
                 Text("Account token from the server website");
                 draftToken = GUILayout.PasswordField(draftToken, '*', 128);
                 if (GUILayout.Button("Paste token from clipboard")) draftToken = (GUIUtility.systemCopyBuffer ?? "").Trim();
-                Text("Create an account and issue a mod token on your server's website. Passwords are never entered into the mod. Remote servers require HTTPS.");
+                Text("Copy the server URL and client token from your pilot page. LAN servers may require the server’s mod ZIP.");
                 Text("One account is connected at a time. Connecting a different account replaces this installation's saved token.");
                 GUI.enabled = canChange && !string.IsNullOrEmpty(token);
                 if (GUILayout.Button("Disconnect and forget this account")) ForgetAccount();
