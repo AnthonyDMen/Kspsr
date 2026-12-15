@@ -620,12 +620,12 @@ namespace Kspsr.KspMod
             finally { matchPresenceRunning = false; }
         }
 
-        public void RequestMatchForfeit()
+        public void RequestMatchForfeit(Action onSuccess = null)
         {
-            if (!matchForfeiting && match != null && client != null) StartCoroutine(ForfeitMatch());
+            if (!matchForfeiting && match != null && client != null) StartCoroutine(ForfeitMatch(onSuccess));
         }
 
-        private IEnumerator ForfeitMatch()
+        private IEnumerator ForfeitMatch(Action onSuccess)
         {
             matchForfeiting = true;
             try
@@ -640,7 +640,11 @@ namespace Kspsr.KspMod
                     if (controller != null) controller.SetMatchLiveStatus(matchNotice);
                     yield break;
                 }
-                if (match != null && match.matchId == id) match = reply.Value;
+                if (match != null && match.matchId == id)
+                {
+                    match = reply.Value;
+                    onSuccess?.Invoke();
+                }
             }
             finally { matchForfeiting = false; }
         }

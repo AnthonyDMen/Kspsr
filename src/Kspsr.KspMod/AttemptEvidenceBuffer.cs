@@ -11,6 +11,7 @@ namespace Kspsr.KspMod
         private readonly List<EvidenceEvent> events = new List<EvidenceEvent>();
         private static readonly HashSet<string> Bodies = new HashSet<string>(new[] { "Sun", "Moho", "Eve", "Gilly", "Kerbin", "Mun", "Minmus", "Duna", "Ike", "Dres", "Jool", "Laythe", "Vall", "Tylo", "Bop", "Pol", "Eeloo" });
         internal int Count { get { return events.Count; } }
+        internal RunEvidence Snapshot() { return new RunEvidence { events = events.ToArray() }; }
         internal EvidenceEvent Latest { get { return events.Count == 0 ? null : events[events.Count - 1]; } }
         internal EvidenceEvent First(string type) { return events.Find(value => value.type == type); }
         internal string FrozenJson { get; private set; }

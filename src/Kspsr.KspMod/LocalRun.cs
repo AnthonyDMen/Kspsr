@@ -15,6 +15,8 @@ namespace Kspsr.KspMod
         public bool retained;
         public bool offline;
         public bool accountLinked;
+        public bool serverAccepted;
+        public bool serverOfficial;
         public bool launchRecorded;
         public bool gameClockStarted;
         public ChallengeParameters parameters;

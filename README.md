@@ -12,6 +12,8 @@ Get the mod or an optional launcher from the [latest GitHub release](https://git
 
 Official solo and head-to-head runs require KSP 1.12.5.3190 on Linux Steam with KSPSR as the only mod. Stock DLC can stay installed. Offline practice works on Windows and does not apply the official clean-install check.
 
+During a run, **Download run data** saves a JSON snapshot in `KSPSR Run Exports` inside the KSP folder. **Stop and download run data** exports and exits the attempt. For an active head-to-head round, choose the forfeit-and-download option in the forfeit confirmation. After a finish, **Download completed run data** saves a copy while normal online submission continues. Server-accepted official solo finishes appear on the web leaderboard. Exports include run IDs, seed, timing, and available evidence. The game and account tokens stay private.
+
 ## Build
 
 The mod targets .NET Framework 4.7.2. Set `KSP_MANAGED_PATH` to your own KSP 1.12.5 `KSP_Data/Managed` folder, then build `src/Kspsr.KspMod/Kspsr.KspMod.csproj` with a compatible .NET SDK. Game assemblies are local references and are not redistributed.

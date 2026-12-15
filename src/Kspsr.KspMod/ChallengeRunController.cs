@@ -199,14 +199,15 @@ namespace Kspsr.KspMod
                         sender = new RankedApiClient(pending.apiUrl);
                         ApiReply<DiscardAttemptReply> reply = null;
                         yield return sender.DiscardAttempt(pending.attemptId, pending.credential, result => reply = result);
-                        if (reply != null && reply.Success && reply.Value.attemptId == pending.attemptId && reply.Value.runId == pending.runId &&
-                            (reply.Value.status == "discarded" || reply.Value.status == "accepted"))
+                        if (reply != null && (reply.StatusCode == 404 ||
+                            reply.Success && reply.Value.attemptId == pending.attemptId && reply.Value.runId == pending.runId &&
+                            (reply.Value.status == "discarded" || reply.Value.status == "accepted" || reply.Value.status == "superseded")))
                         {
                             try
                             {
                                 File.Delete(path);
                                 if (discardRetryNoticeShown && ChallengePanel.Instance != null)
-                                    ChallengePanel.Instance.ShowMessage(reply.Value.status == "accepted" ? "The server had already accepted that run; its result remains saved." : "The server acknowledged a pending run discard.");
+                                    ChallengePanel.Instance.ShowMessage(reply.Value?.status == "accepted" ? "The server had already accepted that run; its result remains saved." : "The pending run discard is closed.");
                             }
                             catch (Exception exception) { UnityEngine.Debug.LogWarning("[KSPSR] Could not remove an acknowledged pending discard: " + exception.GetType().Name); }
                         }
@@ -1793,6 +1794,8 @@ namespace Kspsr.KspMod
                     {
                         if (response.Value.runId != submitted.runId)
                         { submitted.submission = "API returned a different run identity. Automatic retry stopped; manual retry is available."; yield break; }
+                        submitted.serverAccepted = true;
+                        submitted.serverOfficial = response.Value.official;
                         var decision = response.Value.serverDecision;
                         if (decision == null)
                         {
@@ -1960,6 +1963,53 @@ namespace Kspsr.KspMod
                 HighLogic.LoadScene(GameScenes.MAINMENU);
             }
             finally { if (issuer != null) issuer.Dispose(); busy = false; }
+        }
+
+        private bool ExportRunData(bool stop)
+        {
+            if (run == null || run.metrics == null || run.parameters == null || !InRunSave) return false;
+            try
+            {
+                Guid id;
+                if (!Guid.TryParseExact(run.runId, "D", out id)) throw new IOException("Run ID is invalid.");
+                var directory = Path.Combine(KSPUtil.ApplicationRootPath, "KSPSR Run Exports");
+                Directory.CreateDirectory(directory);
+                if ((File.GetAttributes(directory) & FileAttributes.ReparsePoint) != 0) throw new IOException("Export folder is a directory link.");
+                var exportedAt = DateTimeOffset.UtcNow;
+                var name = id.ToString("D") + "-" + exportedAt.ToString("yyyyMMdd-HHmmss-fffffff", CultureInfo.InvariantCulture) + ".json";
+                var path = Path.Combine(directory, name);
+                var gameSeconds = run.metrics.inGameElapsedSeconds;
+                if (Running && run.gameClockStarted)
+                {
+                    gameSeconds = run.metrics.editorElapsedSeconds;
+                    var ut = Planetarium.GetUniversalTime();
+                    if (launchRecorded && Finite(ut) && ut >= run.metrics.launchUniversalTime)
+                        gameSeconds += ut - run.metrics.launchUniversalTime;
+                }
+                var data = new
+                {
+                    schemaVersion = 1, exportedAtUtc = exportedAt.ToString("O", CultureInfo.InvariantCulture),
+                    runId = run.runId, attemptId = run.attemptId, matchId = currentAttempt?.matchId,
+                    pilot = run.participantLabel, mode = run.offline ? "practice" : matchRun ? "head-to-head" : "official",
+                    state = run.state, stopRequested = stop, reason = run.invalidReason,
+                    serverAccepted = run.serverAccepted, serverOfficial = run.serverOfficial,
+                    soloLeaderboardEligible = run.serverOfficial && !matchRun,
+                    realElapsedSeconds = RealElapsed(), inGameElapsedSeconds = gameSeconds,
+                    parameters = run.parameters, buildAndClockMetrics = run.metrics, docking = run.firstDockMetrics,
+                    checkpointCount = checkpoints?.Sequence ?? 0, runEvidence = evidence.Snapshot()
+                };
+                using (var output = new StreamWriter(new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None)))
+                    output.WriteLine(WireJson.ToJson(data, true));
+                diskError = "Run data saved to " + path;
+                if (ChallengePanel.Instance != null) ChallengePanel.Instance.ShowMessage(diskError);
+                UnityEngine.Debug.Log("[KSPSR] " + diskError);
+                return true;
+            }
+            catch (Exception exception)
+            {
+                diskError = "Could not download run data: " + exception.Message;
+                return false;
+            }
         }
 
         private void EndChallenge(bool retain)
@@ -2230,10 +2280,13 @@ namespace Kspsr.KspMod
                     Text("Confirmed size1 target docking at Kerbin: player port " + run.firstDockMetrics.completion.playerPortFlightId + " → target port " + run.firstDockMetrics.completion.targetPortFlightId);
                 else Text(run.metrics.completion.kerbalName + " planted " + run.metrics.completion.flagName + " on Mun");
                 Text(run.submission);
+                if (run.serverOfficial && !matchRun) Text("Accepted for the web leaderboard.");
+                if (GUILayout.Button("Download completed run data")) ExportRunData(false);
                 GUI.enabled = !busy;
                 if (!run.offline && GUILayout.Button("Submit / retry run report")) StartCoroutine(Submit());
                 GUI.enabled = true;
             }
+            if (!HasCompletion && GUILayout.Button("Download run data")) ExportRunData(false);
             Text("Base-game parts only · No saved craft, quicksaves or reverts.");
             showRunDetails = GUILayout.Toggle(showRunDetails, "More run details");
             if (showRunDetails)
@@ -2268,13 +2321,23 @@ namespace Kspsr.KspMod
                             if (ChallengePanel.Instance != null) ChallengePanel.Instance.RequestMatchForfeit();
                             confirmForfeit = false;
                         }
+                        if (GUILayout.Button("Confirm forfeit and download run data") && ChallengePanel.Instance != null && ExportRunData(true))
+                        {
+                            var endingRun = run;
+                            ChallengePanel.Instance.RequestMatchForfeit(() =>
+                            {
+                                if (ReferenceEquals(run, endingRun)) EndChallenge(false);
+                            });
+                            confirmForfeit = false;
+                        }
                         if (GUILayout.Button("Keep racing")) confirmForfeit = false;
                     }
                 }
                 else
                 {
                     if (GUILayout.Button("Retain as local Sandbox + Main Menu")) EndChallenge(true);
-                    if (GUILayout.Button(Running ? "Abort and discard run → Main Menu" : "Exit to Main Menu (discard run)")) EndChallenge(false);
+                    if (GUILayout.Button(Running ? "Stop and discard run" : "Exit to Main Menu (discard run)")) EndChallenge(false);
+                    if (GUILayout.Button("Stop and download run data") && ExportRunData(true)) EndChallenge(false);
                 }
                 GUI.enabled = true;
             }
