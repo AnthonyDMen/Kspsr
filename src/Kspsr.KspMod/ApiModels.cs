@@ -11,6 +11,7 @@ namespace Kspsr.KspMod
         public int challengeVersion;
         public string participantLabel;
         public string clientVersion;
+        public string platform;
         public bool checkpointed;
     }
     [Serializable] public sealed class AttemptIssued
@@ -47,10 +48,10 @@ namespace Kspsr.KspMod
     [Serializable] public sealed class RunAssessment { public ServerRunDecision serverDecision; }
     [Serializable] public sealed class RunValidation { public string runId; public RunAssessment attemptAssessment; }
     [Serializable] public sealed class MatchCreateRequest { public string challengeId; public int challengeVersion; }
-    [Serializable] public sealed class MatchAttemptRequest { public string clientVersion; }
+    [Serializable] public sealed class MatchAttemptRequest { public string platform; public string clientVersion; }
     [Serializable] public sealed class MatchEmptyRequest { }
     [Serializable] public sealed class MatchJoinCodeRequest { public string code; }
-    [Serializable] public sealed class MatchResetRequest { public string expectedAttemptId; public string clientVersion; }
+    [Serializable] public sealed class MatchResetRequest { public string platform; public string expectedAttemptId; public string clientVersion; }
     [Serializable] public sealed class MatchPlayer
     {
         public AccountIdentity account;

@@ -45,6 +45,9 @@ namespace Kspsr.KspMod
         public IEnumerator Run(string id, Action<ApiReply<RunRecord>> done) { return Send("GET", "/api/v1/runs/" + Uri.EscapeDataString(id), null, done); }
         public IEnumerator RunValidation(string id, Action<ApiReply<RunValidation>> done) { return Send("GET", "/api/v1/runs/" + Uri.EscapeDataString(id) + "/validation", null, done); }
         public IEnumerator AccountMe(Action<ApiReply<AccountIdentity>> done) { return Send("GET", "/api/v1/account/me", null, done, true); }
+        internal static string GamePlatform => Application.platform == RuntimePlatform.WindowsPlayer ? "windows" :
+            Application.platform == RuntimePlatform.LinuxPlayer ? "linux" : "unknown";
+
         public IEnumerator CreateMatch(Challenge challenge, Action<ApiReply<HeadToHeadMatch>> done)
         { return Send("POST", "/api/v1/matches", WireJson.ToJson(new MatchCreateRequest { challengeId = challenge.id, challengeVersion = challenge.version }), done, true); }
         public IEnumerator Match(string id, Action<ApiReply<HeadToHeadMatch>> done)
@@ -62,16 +65,16 @@ namespace Kspsr.KspMod
         public IEnumerator CancelMatchLobby(string id, Action<ApiReply<HeadToHeadMatch>> done)
         { return Send("POST", "/api/v1/matches/" + Uri.EscapeDataString(id) + "/cancel", "{}", done, true); }
         public IEnumerator ResetMatchAttempt(string id, string expectedAttemptId, string version, Action<ApiReply<AttemptIssued>> done)
-        { return Send("POST", "/api/v1/matches/" + Uri.EscapeDataString(id) + "/reset", WireJson.ToJson(new MatchResetRequest { expectedAttemptId = expectedAttemptId, clientVersion = version }), done, true); }
+        { return Send("POST", "/api/v1/matches/" + Uri.EscapeDataString(id) + "/reset", WireJson.ToJson(new MatchResetRequest { expectedAttemptId = expectedAttemptId, clientVersion = version, platform = GamePlatform }), done, true); }
         public IEnumerator ReadyMatch(string id, Action<ApiReply<HeadToHeadMatch>> done)
         { return Send("POST", "/api/v1/matches/" + Uri.EscapeDataString(id) + "/ready", "{}", done, true); }
         public IEnumerator MatchAttempt(string id, string version, Action<ApiReply<AttemptIssued>> done)
-        { return Send("POST", "/api/v1/matches/" + Uri.EscapeDataString(id) + "/attempt", WireJson.ToJson(new MatchAttemptRequest { clientVersion = version }), done, true); }
+        { return Send("POST", "/api/v1/matches/" + Uri.EscapeDataString(id) + "/attempt", WireJson.ToJson(new MatchAttemptRequest { clientVersion = version, platform = GamePlatform }), done, true); }
 
         public IEnumerator CreateAttempt(string challengeId, int challengeVersion, string participantLabel, string clientVersion, Action<ApiReply<AttemptIssued>> done)
         {
             var request = new AttemptRequest { challengeId = challengeId, challengeVersion = challengeVersion,
-                participantLabel = participantLabel, clientVersion = clientVersion, checkpointed = true };
+                participantLabel = participantLabel, clientVersion = clientVersion, platform = GamePlatform, checkpointed = true };
             return Send("POST", "/api/v1/attempts", WireJson.ToJson(request), done, true);
         }
 

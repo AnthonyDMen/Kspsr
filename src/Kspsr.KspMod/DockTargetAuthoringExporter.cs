@@ -146,7 +146,7 @@ namespace Kspsr.KspMod
                 var info = part.partInfo;
                 if (info == null || info.partUrl == null || !info.partUrl.StartsWith("Squad/", StringComparison.Ordinal))
                     throw new IOException("Authoring target includes an unresolved/non-base-game part.");
-                DockTargetRegistry.ConsumePart(expected, info.name);
+                DockTargetRegistry.ConsumePart(template, expected, info.name);
                 foreach (var engine in part.FindModulesImplementing<ModuleEngines>())
                     if (engine.EngineIgnited || engine.currentThrottle > 0 || engine.finalThrust > 0)
                         throw new IOException("Shut down all target engines; do not stage the registered source craft.");

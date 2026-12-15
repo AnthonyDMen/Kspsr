@@ -13,7 +13,10 @@ namespace Kspsr.KspMod
     internal static class DockingTargetSetup
     {
         internal const string GeneratorRevision = "stock-flight-bootstrap-v2-passive-clamps";
-        internal const string StockAssemblySha256 = "aa081a35615a3b05de653fba7c29945336ad6c037f6b451665a07a4e60585ad1";
+        internal static string StockAssemblySha256 =>
+            UnityEngine.Application.platform == UnityEngine.RuntimePlatform.WindowsPlayer
+                ? "d9e42483f25ee80a9c11d6c1c0a0d29b4ec78c1e08d76c971b71580c9cce51e4"
+                : "aa081a35615a3b05de653fba7c29945336ad6c037f6b451665a07a4e60585ad1";
         internal const string RunSnapshotFile = "kspsr-target.vessel.cfg";
         internal static string OrbitSummary(ChallengeParameters setup)
         {
@@ -72,7 +75,7 @@ namespace Kspsr.KspMod
             foreach (var part in vessel.GetNodes("PART"))
             {
                 var name = part.GetValue("name");
-                DockTargetRegistry.ConsumePart(inventory, name);
+                DockTargetRegistry.ConsumePart(template, inventory, name);
                 var available = PartLoader.getPartInfoByName(name);
                 if (available == null || available.partUrl == null || !available.partUrl.StartsWith("Squad/", StringComparison.Ordinal))
                     throw new IOException("Reviewed target includes a non-stock or unresolved part: " + name);

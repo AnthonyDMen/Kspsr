@@ -34,7 +34,7 @@ namespace Kspsr.KspMod
                 var inventory = DockTargetRegistry.SourceInventory(template);
                 foreach (var part in target.parts)
                 {
-                    DockTargetRegistry.ConsumePart(inventory, part.partInfo == null ? null : part.partInfo.name);
+                    DockTargetRegistry.ConsumePart(template, inventory, part.partInfo == null ? null : part.partInfo.name);
                     // Stock ModuleEnginesFX derives from ModuleEngines; the stock
                     // generic finder includes assignable subclasses, not just exact types.
                     foreach (var engine in part.FindModulesImplementing<ModuleEngines>())
@@ -155,7 +155,7 @@ namespace Kspsr.KspMod
             var inventory = DockTargetRegistry.SourceInventory(template);
             foreach (var part in target.parts)
             {
-                DockTargetRegistry.ConsumePart(inventory, part.partInfo == null ? null : part.partInfo.name);
+                DockTargetRegistry.ConsumePart(template, inventory, part.partInfo == null ? null : part.partInfo.name);
                 if (part.PermanentGroundContact) throw new InvalidOperationException("Target retains a permanent ground anchor after protected setup.");
             }
             DockTargetRegistry.RequireComplete(inventory);

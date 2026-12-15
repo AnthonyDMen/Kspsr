@@ -267,15 +267,13 @@ namespace Kspsr.KspMod
             return field != null && field.FieldType == typeof(bool) && (bool)field.GetValue(target);
         }
 
-        internal static string OfficialInstallError(bool headToHead = false)
+        internal static string OfficialInstallError()
         {
             var root = KSPUtil.ApplicationRootPath;
             var platform = Application.platform;
             if (platform != RuntimePlatform.LinuxPlayer && platform != RuntimePlatform.WindowsPlayer ||
                 ObservedGameVersion() != "1.12.5.3190" || IntegritySampler.Storefront(root) != "steam")
-                return "Official solo runs require KSP 1.12.5.3190 from Steam on Windows or Linux.";
-            if (headToHead && platform == RuntimePlatform.WindowsPlayer)
-                return "Head to Head needs a Windows integrity baseline on the server. Official solo is available.";
+                return "Official runs require KSP 1.12.5.3190 from Steam on Windows or Linux.";
 
             var error = CleanInstall.CheckGameData(root, platform == RuntimePlatform.WindowsPlayer);
             if (error != null) return error;
@@ -417,7 +415,7 @@ namespace Kspsr.KspMod
             if (HasActiveRun) return "Finish or abandon the current run first.";
             if (!offline)
             {
-                var installError = OfficialInstallError(!string.IsNullOrEmpty(attempt.matchId));
+                var installError = OfficialInstallError();
                 if (installError != null) { QueueDiscard(attempt, apiUrl); return installError; }
                 try { AttemptClientPolicy.ValidateIssued(attempt); }
                 catch (FormatException) { return "The server could not authorize this attempt. Refresh the API and try again."; }
@@ -521,7 +519,7 @@ namespace Kspsr.KspMod
                         if (!work.IsFaulted && !work.IsCanceled) { item.status = "ok"; item.sha256 = work.Result; }
                         else if (work.IsFaulted && work.Exception != null && work.Exception.GetBaseException() is FileNotFoundException) item.status = "missing";
                     }
-                    var platform = Application.platform == RuntimePlatform.LinuxPlayer ? "linux" : Application.platform == RuntimePlatform.WindowsPlayer ? "windows" : Application.platform == RuntimePlatform.OSXPlayer ? "macos" : "unknown";
+                    var platform = RankedApiClient.GamePlatform;
                     var payload = new IntegrityResponseRequest { credential = attempt.credential, nonce = challenge.nonce, policyVersion = challenge.policyVersion,
                         manifestId = challenge.manifestId, manifestSha256 = challenge.manifestSha256, gameVersion = ObservedGameVersion(), platform = platform,
                         storefront = IntegritySampler.Storefront(root), kspsrVersion = ClientVersion, files = results, assemblies = new IntegrityAssembly[0] };
@@ -1930,7 +1928,7 @@ namespace Kspsr.KspMod
         private IEnumerator ResetMatchAttempt()
         {
             if (busy || !matchRun || run == null || currentAttempt == null || currentAccount == null) yield break;
-            var installError = OfficialInstallError(true);
+            var installError = OfficialInstallError();
             if (installError != null) { diskError = installError; yield break; }
             busy = true;
             matchResetPending = true;

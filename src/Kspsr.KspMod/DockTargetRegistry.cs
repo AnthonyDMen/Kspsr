@@ -50,7 +50,13 @@ namespace Kspsr.KspMod
         internal static string SourceFile(DockTargetTemplate item)
         {
             var path = Path.Combine(KSPUtil.ApplicationRootPath, item.SourcePath);
-            if (!File.Exists(path) || HashFile(path) != item.SourceSha256)
+            // Both pilots use the same logical template. The Win64 depot ships
+            // the original Crater Crawler, with its own exact source hash.
+            var expected = UnityEngine.Application.platform == UnityEngine.RuntimePlatform.WindowsPlayer &&
+                item.Id == "squad-crater-crawler-v1"
+                ? "7485bb3c0b84d2d886479754d2ac187ec06ce8e6c426e4f7c71e43173c6da19d"
+                : item.SourceSha256;
+            if (!File.Exists(path) || HashFile(path) != expected)
                 throw new IOException("Registered stock source is missing or has a different SHA-256: " + item.SourcePath);
             return path;
         }
@@ -65,6 +71,9 @@ namespace Kspsr.KspMod
                 int separator = key == null ? -1 : key.LastIndexOf('_');
                 if (separator <= 0) throw new IOException("Registered stock source has an invalid construction part key.");
                 var name = key.Substring(0, separator);
+                // Stock 1.12 upgrades these two legacy IDs when loading the
+                // pinned Windows Crater Crawler. Compare their part counts as one.
+                name = InventoryName(item, name);
                 var available = PartLoader.getPartInfoByName(name) ?? PartLoader.getPartInfoByName(name.Replace('_', '.'));
                 if (available == null || available.partUrl == null || !available.partUrl.StartsWith("Squad/", StringComparison.Ordinal))
                     throw new IOException("Registered source requires an unresolved/non-base-game part: " + name);
@@ -74,8 +83,16 @@ namespace Kspsr.KspMod
             if (result.Count == 0) throw new IOException("Registered source contains no parts.");
             return result;
         }
-        internal static void ConsumePart(Dictionary<string, int> expected, string name)
+        private static string InventoryName(DockTargetTemplate item, string name)
         {
+            if (item.Id != "squad-crater-crawler-v1" || UnityEngine.Application.platform != UnityEngine.RuntimePlatform.WindowsPlayer) return name;
+            if (name == "RCSBlock") return "RCSBlock.v2";
+            if (name == "probeCoreOcto") return "probeCoreOcto.v2";
+            return name;
+        }
+        internal static void ConsumePart(DockTargetTemplate item, Dictionary<string, int> expected, string name)
+        {
+            name = InventoryName(item, name);
             int count;
             if (name == null || !expected.TryGetValue(name, out count) || count == 0)
                 throw new IOException("Flight part inventory does not match the selected registered stock source.");
