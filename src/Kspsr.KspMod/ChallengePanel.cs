@@ -41,6 +41,7 @@ namespace Kspsr.KspMod
         private Vector2 scroll;
         private int tab;
         private HeadToHeadMatch match;
+        private string matchChallengeId;
         private string matchCode = "";
         private string matchNotice = "";
         private bool matchWatching;
@@ -260,8 +261,8 @@ namespace Kspsr.KspMod
             GUILayout.EndHorizontal();
             if (onlineMode) Text(apiUrl);
             if (challenges.Length == 0) Text(catalogLoaded ? "The API returned an empty challenge catalog." : busy ? "Loading challenges…" : "Challenge list unavailable. See the error below and use Refresh to retry.");
-            else if (challenges.Length == 1) Text("Challenge: " + challenges[0].displayName);
-            else
+            else if (tab != 2 && challenges.Length == 1) Text("Challenge: " + challenges[0].displayName);
+            else if (tab != 2)
             {
                 GUI.enabled = !busy;
                 GUILayout.BeginHorizontal();
@@ -466,20 +467,34 @@ namespace Kspsr.KspMod
             var controller = ChallengeRunController.Instance;
             if (match == null)
             {
-            GUI.enabled = !busy && !matchStarting && selected != null && controller != null && !controller.HasRun;
-            if (GUILayout.Button("Create match: " + (selected == null ? "select a challenge" : selected.displayName))) StartCoroutine(CreateMatch());
-            GUI.enabled = !busy && !matchStarting && controller != null && !controller.HasRun;
-            Text("Match code");
-            matchCode = GUILayout.TextField(matchCode, 64);
-            if (GUILayout.Button("Paste match code")) matchCode = (GUIUtility.systemCopyBuffer ?? "").Trim();
-            if (GUILayout.Button("Join match")) StartCoroutine(JoinMatch());
-            GUI.enabled = true;
-            return;
+                GUI.enabled = !busy && !matchStarting && controller != null && !controller.HasRun;
+                Text("Choose a challenge to host");
+                Challenge hostChallenge = Array.Find(challenges, item => item.id == matchChallengeId) ?? selected;
+                foreach (var challenge in challenges)
+                {
+                    bool chosen = hostChallenge != null && hostChallenge.id == challenge.id && hostChallenge.version == challenge.version;
+                    if (GUILayout.Button((chosen ? "> " : "") + challenge.displayName))
+                    {
+                        hostChallenge = challenge;
+                        matchChallengeId = challenge.id;
+                    }
+                }
+                Text("The server draws one random seed for both pilots.");
+                GUI.enabled = GUI.enabled && hostChallenge != null;
+                if (GUILayout.Button("Create match")) StartCoroutine(CreateMatch(hostChallenge));
+                GUI.enabled = !busy && !matchStarting && controller != null && !controller.HasRun;
+                Text("Match code");
+                matchCode = GUILayout.TextField(matchCode, 64);
+                if (GUILayout.Button("Paste match code")) matchCode = (GUIUtility.systemCopyBuffer ?? "").Trim();
+                if (GUILayout.Button("Join match")) StartCoroutine(JoinMatch());
+                GUI.enabled = true;
+                return;
             }
             GUILayout.BeginVertical(GUI.skin.box);
             Text("Match code: " + (string.IsNullOrEmpty(match.joinCode) ? match.matchId : match.joinCode));
             if (GUILayout.Button("Copy match code")) GUIUtility.systemCopyBuffer = string.IsNullOrEmpty(match.joinCode) ? match.matchId : match.joinCode;
-            Text("Challenge: " + match.challengeId + " | Seed " + match.seed);
+            var matchChallenge = Array.Find(challenges, item => item.id == match.challengeId && item.version == match.challengeVersion);
+            Text("Challenge: " + (matchChallenge?.displayName ?? match.challengeId) + " | Seed " + match.seed);
             Text("Ties: game time, Δv, then cost.");
             if (match.parameters != null)
                 Text("Budget " + match.parameters.budgetLimitFunds.ToString("N0") + " Funds | Sea-level Δv cap " + match.parameters.deltaVLimitMps.ToString("N0") + " m/s");
@@ -532,11 +547,11 @@ namespace Kspsr.KspMod
             ClearMatch("Lobby closed. Choose a challenge to start or join a match.");
         }
 
-        private IEnumerator CreateMatch()
+        private IEnumerator CreateMatch(Challenge challenge)
         {
-            if (busy || client == null || selected == null) yield break;
+            if (busy || client == null || challenge == null) yield break;
             busy = true; ApiReply<HeadToHeadMatch> reply = null;
-            yield return client.CreateMatch(selected, value => reply = value);
+            yield return client.CreateMatch(challenge, value => reply = value);
             busy = false;
             if (reply == null || !reply.Success) { matchNotice = reply == null ? "Match request interrupted." : reply.Error; yield break; }
             match = reply.Value; matchCode = match.joinCode ?? match.matchId; matchNotice = "Share the match code with the other pilot.";

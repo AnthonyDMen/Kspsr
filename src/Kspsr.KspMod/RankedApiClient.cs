@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Text;
+using System.Threading.Tasks;
 using UnityEngine;
 using UnityEngine.Networking;
 
@@ -15,6 +16,7 @@ namespace Kspsr.KspMod
         public bool TransientFailure;
         public double RetryAfterSeconds;
         public bool OfficialRetryable;
+        internal bool PinRejected;
         public bool Success { get { return Error == null && Value != null; } }
     }
 
@@ -24,6 +26,8 @@ namespace Kspsr.KspMod
         private readonly string baseUrl;
         private readonly string accountToken;
         private readonly HashSet<UnityWebRequest> pending = new HashSet<UnityWebRequest>();
+        private readonly HashSet<PinnedLanRequest> pendingLan = new HashSet<PinnedLanRequest>();
+        private static readonly Dictionary<string, string> managedLanOrigins = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         private bool disposed;
 
         public RankedApiClient(string url, string token = null)
@@ -38,7 +42,34 @@ namespace Kspsr.KspMod
             accountToken = token;
         }
 
-        public IEnumerator Ready(Action<ApiReply<Health>> done) { return Send("GET", "/api/v1/health/ready", null, done); }
+        public IEnumerator Ready(Action<ApiReply<Health>> done)
+        {
+            const string path = "/api/v1/health/ready";
+            var pin = LinuxLanPin();
+            bool alreadyManaged = UseManagedLan(pin);
+            ApiReply<Health> reply = null;
+            yield return Send("GET", path, null, (ApiReply<Health> result) => reply = result);
+            if (!disposed && !alreadyManaged && pin != null && reply != null &&
+                reply.StatusCode == 0 && reply.TransientFailure && !reply.PinRejected)
+            {
+                yield return SendManaged("GET", path, null, false, pin, (ApiReply<Health> result) => reply = result);
+                if (!disposed && reply != null && reply.Success && reply.Value.status == "ready" && reply.Value.apiVersion == "1")
+                {
+                    managedLanOrigins[baseUrl] = pin;
+                    Debug.Log("[KSPSR] Connected to the pinned LAN server using the managed HTTPS transport.");
+                }
+            }
+            done(reply);
+        }
+
+        private string LinuxLanPin() => Application.platform == RuntimePlatform.LinuxPlayer
+            ? LanCertificatePinPolicy.Read(KSPUtil.ApplicationRootPath, baseUrl) : null;
+
+        private bool UseManagedLan(string pin)
+        {
+            string approved;
+            return pin != null && managedLanOrigins.TryGetValue(baseUrl, out approved) && approved == pin;
+        }
         public IEnumerator Challenges(Action<ApiReply<ChallengeList>> done) { return Send("GET", "/api/v1/challenges", null, done); }
         public IEnumerator Challenge(string id, int version, Action<ApiReply<Challenge>> done) { return Send("GET", ChallengePath(id, version), null, done); }
         public IEnumerator Leaderboard(string id, int version, Action<ApiReply<Leaderboard>> done) { return Send("GET", ChallengePath(id, version) + "/leaderboard?limit=20", null, done); }
@@ -100,6 +131,12 @@ namespace Kspsr.KspMod
         private IEnumerator Send<T>(string method, string path, string json, Action<ApiReply<T>> done, bool accountAuth = false) where T : class
         {
             if (disposed) { done(new ApiReply<T> { Error = "API client was closed." }); yield break; }
+            var pin = LinuxLanPin();
+            if (UseManagedLan(pin))
+            {
+                yield return SendManaged(method, path, json, accountAuth, pin, done);
+                yield break;
+            }
             UnityWebRequest request = null;
             LanCertificatePin lanPin = null;
             AsyncOperation operation = null;
@@ -132,35 +169,14 @@ namespace Kspsr.KspMod
             {
                 yield return operation;
                 if (disposed) { done(new ApiReply<T> { Error = "API request was interrupted." }); yield break; }
-                var reply = new ApiReply<T> { StatusCode = request.responseCode };
-                if (request.isNetworkError || request.isHttpError)
-                {
-                    reply.TransientFailure = SubmissionRetryPolicy.Transient(request.responseCode, request.isNetworkError);
-                    reply.RetryAfterSeconds = SubmissionRetryPolicy.RetryAfter(request.GetResponseHeader("Retry-After"), DateTimeOffset.UtcNow);
-                    reply.Error = request.responseCode == 0 ? "Connection failed: " + request.error : "API returned HTTP " + request.responseCode + ".";
-                    if (request.responseCode == 0 && lanPin != null && lanPin.Rejected)
-                        reply.Error = "The LAN server certificate does not match this install. Download the current LAN mod ZIP from your server and restart KSP.";
-                    if (request.responseCode != 0)
-                    {
-                        try
-                        {
-                            var problem = WireJson.FromJson<ApiProblem>(request.downloadHandler.text);
-                            if (request.responseCode == 422) reply.OfficialRetryable = problem.retryable;
-                            if (!string.IsNullOrWhiteSpace(problem.detail)) reply.Error += " " + problem.detail;
-                            else if (!string.IsNullOrWhiteSpace(problem.title)) reply.Error += " " + problem.title;
-                        }
-                        catch (Exception) { /* Keep the HTTP status for non-JSON failures. */ }
-                    }
-                }
-                else
-                {
-                    try
-                    {
-                        reply.Value = WireJson.FromJson<T>(request.downloadHandler.text);
-                        if (reply.Value == null) reply.Error = "API returned an empty response.";
-                    }
-                    catch (Exception exception) { reply.Error = "Invalid API response: " + exception.Message; }
-                }
+                var rejected = lanPin != null && lanPin.Rejected;
+                var connectionError = rejected ? "The LAN server certificate failed verification. Check the clock and install the current LAN ZIP."
+                    : "Connection failed: " + request.error;
+                if (request.responseCode == 0 && lanPin == null && baseUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                    connectionError += " If using a LAN server ZIP, check that the certificate pin is installed for this URL.";
+                var reply = Parse<T>(request.responseCode, request.GetResponseHeader("Retry-After"),
+                    request.downloadHandler.text, request.isNetworkError ? connectionError : null);
+                reply.PinRejected = rejected;
                 var context = AttemptClientPolicy.SafeError(method + " " + baseUrl + path + " | HTTP " + request.responseCode +
                     " | " + request.downloadedBytes + " bytes | " + (request.GetResponseHeader("Content-Type") ?? "no Content-Type"));
                 if (reply.Error != null)
@@ -178,11 +194,76 @@ namespace Kspsr.KspMod
             finally { pending.Remove(request); request.Dispose(); }
         }
 
+        private IEnumerator SendManaged<T>(string method, string path, string json, bool accountAuth, string pin, Action<ApiReply<T>> done) where T : class
+        {
+            var request = new PinnedLanRequest(baseUrl + path, method, json, accountAuth ? accountToken : null, pin);
+            pendingLan.Add(request);
+            var work = Task.Run(request.Run);
+            try
+            {
+                while (!work.IsCompleted && !disposed) yield return null;
+                if (disposed) { done(new ApiReply<T> { Error = "API request was interrupted." }); yield break; }
+                if (work.IsFaulted)
+                {
+                    var failure = work.Exception.GetBaseException().GetType().Name;
+                    done(new ApiReply<T> { Error = "LAN request failed (" + failure + ").", TransientFailure = true });
+                    yield break;
+                }
+                var reply = Parse<T>(request.StatusCode, request.RetryAfter, request.Body, request.Error);
+                if (reply.Error != null)
+                {
+                    reply.Error += " (" + method + " " + baseUrl + path + " | HTTP " + request.StatusCode + ")";
+                    Debug.LogWarning("[KSPSR] " + reply.Error);
+                }
+                done(reply);
+            }
+            finally
+            {
+                pendingLan.Remove(request);
+                if (!work.IsCompleted) request.Abort();
+            }
+        }
+
+        private static ApiReply<T> Parse<T>(long status, string retryAfter, string body, string networkError) where T : class
+        {
+            var reply = new ApiReply<T> { StatusCode = status };
+            if (networkError != null || status < 200 || status >= 300)
+            {
+                reply.TransientFailure = SubmissionRetryPolicy.Transient(status, networkError != null);
+                reply.RetryAfterSeconds = SubmissionRetryPolicy.RetryAfter(retryAfter, DateTimeOffset.UtcNow);
+                reply.Error = networkError ?? "API returned HTTP " + status + ".";
+                if (status >= 400 && !string.IsNullOrEmpty(body))
+                {
+                    try
+                    {
+                        var problem = WireJson.FromJson<ApiProblem>(body);
+                        if (status == 422) reply.OfficialRetryable = problem.retryable;
+                        if (!string.IsNullOrWhiteSpace(problem.detail)) reply.Error += " " + problem.detail;
+                        else if (!string.IsNullOrWhiteSpace(problem.title)) reply.Error += " " + problem.title;
+                    }
+                    catch (Exception) { /* Keep the HTTP status for non-JSON failures. */ }
+                }
+            }
+            else
+            {
+                try
+                {
+                    reply.Value = WireJson.FromJson<T>(body);
+                    if (reply.Value == null) reply.Error = "API returned an empty response.";
+                }
+                catch (Exception exception) { reply.Error = "Invalid API response: " + exception.Message; }
+            }
+            if (reply.Error != null) reply.Error = AttemptClientPolicy.SafeError(reply.Error);
+            return reply;
+        }
+
         public void Dispose()
         {
             disposed = true;
             foreach (var request in new List<UnityWebRequest>(pending)) request.Abort();
             pending.Clear();
+            foreach (var request in new List<PinnedLanRequest>(pendingLan)) request.Abort();
+            pendingLan.Clear();
         }
     }
 }
