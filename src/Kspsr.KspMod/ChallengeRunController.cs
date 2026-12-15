@@ -1986,7 +1986,7 @@ namespace Kspsr.KspMod
                     if (launchRecorded && Finite(ut) && ut >= run.metrics.launchUniversalTime)
                         gameSeconds += ut - run.metrics.launchUniversalTime;
                 }
-                var data = new
+                var data = new RunDataExport
                 {
                     schemaVersion = 1, exportedAtUtc = exportedAt.ToString("O", CultureInfo.InvariantCulture),
                     runId = run.runId, attemptId = run.attemptId, matchId = currentAttempt?.matchId,
@@ -1998,8 +1998,9 @@ namespace Kspsr.KspMod
                     parameters = run.parameters, buildAndClockMetrics = run.metrics, docking = run.firstDockMetrics,
                     checkpointCount = checkpoints?.Sequence ?? 0, runEvidence = evidence.Snapshot()
                 };
+                var json = WireJson.ToJson(data);
                 using (var output = new StreamWriter(new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None)))
-                    output.WriteLine(WireJson.ToJson(data, true));
+                    output.WriteLine(json);
                 diskError = "Run data saved to " + path;
                 if (ChallengePanel.Instance != null) ChallengePanel.Instance.ShowMessage(diskError);
                 UnityEngine.Debug.Log("[KSPSR] " + diskError);

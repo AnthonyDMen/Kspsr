@@ -27,4 +27,27 @@ namespace Kspsr.KspMod
         public string[] playerPartFlightIds;
     }
 
+    internal sealed class RunDataExport
+    {
+        public int schemaVersion;
+        public string exportedAtUtc;
+        public string runId;
+        public string attemptId;
+        public string matchId;
+        public string pilot;
+        public string mode;
+        public string state;
+        public bool stopRequested;
+        public string reason;
+        public bool serverAccepted;
+        public bool serverOfficial;
+        public bool soloLeaderboardEligible;
+        public double realElapsedSeconds;
+        public double inGameElapsedSeconds;
+        public ChallengeParameters parameters;
+        public MunFlagMetrics buildAndClockMetrics;
+        public FirstDockMetrics docking;
+        public int checkpointCount;
+        public RunEvidence runEvidence;
+    }
 }
