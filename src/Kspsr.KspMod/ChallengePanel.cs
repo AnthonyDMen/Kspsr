@@ -649,6 +649,23 @@ namespace Kspsr.KspMod
             finally { matchForfeiting = false; }
         }
 
+        private string MatchResultText()
+        {
+            if (match.status == "completed")
+            {
+                if (string.IsNullOrEmpty(match.winnerUserId)) return "Undefined tie. No win or loss.";
+                if (connectedAccount != null && match.winnerUserId == connectedAccount.userId) return "You won. Match result saved.";
+                if (match.players != null) foreach (var player in match.players)
+                    if (player != null && player.account != null && player.account.userId == match.winnerUserId)
+                        return player.account.username + " won. Your round has ended.";
+                return "Your opponent won. Your round has ended.";
+            }
+            if (match.status == "unverified") return "Checks incomplete. No win or loss.";
+            if (match.status == "incomplete") return match.outcome == "missed-start"
+                ? "A pilot missed the start. No win or loss." : "Round ended without a winner.";
+            return match.status == "finishing" ? "Server finalizing the result…" : "Waiting for a verified finish.";
+        }
+
         private IEnumerator WatchMatchLoop()
         {
             matchWatching = true;
@@ -660,13 +677,18 @@ namespace Kspsr.KspMod
                     var controller = ChallengeRunController.Instance;
                     if (controller != null && controller.HasRun && startedHere)
                     {
-                        var result = match.status == "completed" ? (string.IsNullOrEmpty(match.winnerUserId) ? "Match result: undefined; no winner or loss." : connectedAccount != null && match.winnerUserId == connectedAccount.userId ? "Match result: you won." : "Match result: opponent won. The round has ended.")
-                            : match.status == "unverified" ? "Match result: checks incomplete or need review."
-                            : match.status == "incomplete" ? (match.outcome == "missed-start" ? "Match cancelled: a player missed the start. Create a new match; no win or loss was awarded." : match.outcome == "participant-discarded" ? "Match ended: a pilot discarded their attempt. No win or loss was awarded." : "Match result: incomplete.")
-                            : match.status == "finishing" ? "Match: a finish is verified; server is finalizing the result." : "Match: waiting for server-verified finish.";
+                        var result = MatchResultText();
                         controller.SetMatchLiveStatus(result);
                         if (match.status == "completed" || match.status == "unverified" || match.status == "incomplete")
-                        { controller.FinishMatchRound(result); yield break; }
+                        {
+                            MatchPlayer localPlayer = null;
+                            if (connectedAccount != null && match.players != null) foreach (var player in match.players)
+                                if (player != null && player.account != null && player.account.userId == connectedAccount.userId)
+                                    localPlayer = player;
+                            matchNotice = result;
+                            controller.FinishMatchRound(result, localPlayer);
+                            yield break;
+                        }
                         yield return new WaitForSecondsRealtime(2f);
                         if (!busy && match != null && client != null) yield return RefreshMatch();
                         continue;
@@ -677,7 +699,7 @@ namespace Kspsr.KspMod
                     {
                         if (match.status == "completed" || match.status == "unverified" || match.status == "incomplete")
                         {
-                            matchNotice = match.status == "completed" ? (string.IsNullOrEmpty(match.winnerUserId) ? "Match ended: undefined; no winner or loss." : connectedAccount != null && match.winnerUserId == connectedAccount.userId ? "Match ended: you won." : "Match ended: opponent won.") : "Match ended without a result; check the match status.";
+                            matchNotice = MatchResultText();
                             yield break;
                         }
                         yield return new WaitForSecondsRealtime(2f);

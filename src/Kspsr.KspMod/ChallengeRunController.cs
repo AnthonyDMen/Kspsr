@@ -371,7 +371,7 @@ namespace Kspsr.KspMod
         private bool matchRoundEndPending;
         private string matchLiveStatus;
         public void SetMatchLiveStatus(string status) { if (matchRun) matchLiveStatus = status; }
-        public void FinishMatchRound(string status)
+        public void FinishMatchRound(string status, MatchPlayer localPlayer = null)
         {
             if (!matchRun || run == null) return;
             matchLiveStatus = status;
@@ -395,7 +395,23 @@ namespace Kspsr.KspMod
                 SaveLocal();
                 return;
             }
-            if (!Running) return; // A locally completed report keeps its frozen result and retry handling.
+            if (run.state == "completed")
+            {
+                // The match response can arrive before the local submit callback.
+                // Preserve frozen metrics, but never offer another finish after settlement.
+                CancelSubmission("Round ended.");
+                if (localPlayer != null && !string.IsNullOrEmpty(localPlayer.runId) && localPlayer.runId == run.runId)
+                {
+                    run.serverAccepted = true;
+                    run.serverOfficial = localPlayer.resultStatus == "eligible";
+                }
+                run.submission = run.serverAccepted ? "Match report saved." : "Round closed before the server accepted this finish.";
+                run.state = "match-ended";
+                visible = true;
+                SaveLocal();
+                return;
+            }
+            if (!Running) return;
             matchRoundEndPending = false;
             run.metrics.realElapsedSeconds = timer.Elapsed.TotalSeconds;
             run.metrics.inGameElapsedSeconds = run.metrics.editorElapsedSeconds;
@@ -1908,7 +1924,7 @@ namespace Kspsr.KspMod
         private string RestartSoloRun()
         {
             if (run == null || run.retained || !InRunSave) return "No active challenge attempt can be restarted right now.";
-            if (!run.offline) QueueDiscard(currentAttempt, run.apiUrl);
+            if (!run.offline && !run.serverAccepted && run.state != "match-ended") QueueDiscard(currentAttempt, run.apiUrl);
             CancelSubmission("Submission stopped for a fresh attempt.");
             restartParameters = run.parameters;
             restartApiUrl = run.apiUrl;
@@ -2033,7 +2049,7 @@ namespace Kspsr.KspMod
                     run.retained = true;
                     run.submission += " | Retained as local Sandbox.";
                     SaveLocal();
-                    if (!run.offline) QueueDiscard(currentAttempt, run.apiUrl);
+                    if (!run.offline && !run.serverAccepted && run.state != "match-ended") QueueDiscard(currentAttempt, run.apiUrl);
                     currentAttempt = null;
                     currentAccountToken = null;
                     currentAccount = null;
@@ -2046,7 +2062,7 @@ namespace Kspsr.KspMod
                 }
                 // This save was created only for the challenge. Remove it after
                 // KSP has left the scene so it never remains in Continue Games.
-                if (!run.offline) QueueDiscard(currentAttempt, run.apiUrl);
+                if (!run.offline && !run.serverAccepted && run.state != "match-ended") QueueDiscard(currentAttempt, run.apiUrl);
                 run.state = "discarding";
                 timer.Stop();
                 discardAfterScene = true;
@@ -2267,14 +2283,16 @@ namespace Kspsr.KspMod
             if (DockRun) Text("Target: " + run.parameters.targetTemplateName);
             Text("REAL  " + Clock(RealElapsed()));
             Text(GameClockLabel());
-            if (checkpoints != null) Text("Checks: " + (checkpoints.LiveOutcome == "pass" ? "passing" : checkpoints.LiveOutcome == "review" ? "review" : checkpoints.LiveOutcome == "missing" ? "missing data" : "pending") +
+            var finished = HasCompletion || run.state == "match-ended";
+            var pendingReport = HasCompletion && !run.offline && !run.serverAccepted && run.state != "match-ended";
+            if (!finished && checkpoints != null) Text("Checks: " + (checkpoints.LiveOutcome == "pass" ? "passing" : checkpoints.LiveOutcome == "review" ? "review" : checkpoints.LiveOutcome == "missing" ? "missing data" : "pending") +
                 (checkpoints.Enabled && checkpoints.PendingJson != null ? " · retrying" : !checkpoints.Enabled ? " · offline" : ""));
             if (HighLogic.LoadedSceneIsEditor && run.metrics.craftCostFunds > 0)
                 Text("Current build: " + run.metrics.craftCostFunds.ToString("F1") + " Funds | " + run.metrics.craftDeltaVMps.ToString("F1") + " m/s Kerbin sea-level total");
             else if (measured || HasCompletion)
                 Text("Launch craft: " + run.metrics.craftCostFunds.ToString("F1") + " Funds | " + run.metrics.craftDeltaVMps.ToString("F1") + " m/s Kerbin sea-level total");
-            if (HighLogic.LoadedSceneIsEditor) Text("Launch control: " + launchGateMessage);
-            else if (!measured && !launchRecorded) Text("Waiting for stock full-craft delta-v at the launch pad.");
+            if (!finished && HighLogic.LoadedSceneIsEditor) Text("Launch control: " + launchGateMessage);
+            else if (!finished && !measured && !launchRecorded) Text("Waiting for stock full-craft delta-v at the launch pad.");
             if (!string.IsNullOrEmpty(run.invalidReason)) Text(run.invalidReason);
             if (diskError.Length > 0) Text(diskError);
             if (HasCompletion)
@@ -2283,14 +2301,14 @@ namespace Kspsr.KspMod
                     Text("Confirmed size1 target docking at Kerbin: player port " + run.firstDockMetrics.completion.playerPortFlightId + " → target port " + run.firstDockMetrics.completion.targetPortFlightId);
                 else Text(run.metrics.completion.kerbalName + " planted " + run.metrics.completion.flagName + " on Mun");
                 Text(run.submission);
-                if (run.serverOfficial && !matchRun) Text("Accepted for the web leaderboard.");
+                if (run.serverOfficial && !matchRun) Text("Official result saved to the leaderboard.");
                 if (GUILayout.Button("Download completed run data")) ExportRunData(false);
                 GUI.enabled = !busy;
-                if (!run.offline && GUILayout.Button("Submit / retry run report")) StartCoroutine(Submit());
+                if (pendingReport && GUILayout.Button("Submit / retry run report")) StartCoroutine(Submit());
                 GUI.enabled = true;
             }
             if (!HasCompletion && GUILayout.Button("Download run data")) ExportRunData(false);
-            Text("Base-game parts only · No saved craft, quicksaves or reverts.");
+            if (!finished) Text("Base-game parts only · No saved craft, quicksaves or reverts.");
             showRunDetails = GUILayout.Toggle(showRunDetails, "More run details");
             if (showRunDetails)
             {
@@ -2300,16 +2318,15 @@ namespace Kspsr.KspMod
                 if (checkpoints != null) Text("Checkpoints received: " + checkpoints.Sequence);
                 if (matchRun && matchWinningClock == "verified") Text("Equal verification times use game time, Δv, then cost.");
             }
-            Text(matchRun ? "A forfeit gives your opponent the win."
-                : HasCompletion
-                ? "Restart/exit cancels pending retries. A request already sent may have reached the server. Exiting discards the local save; Retain converts it to normal Sandbox."
-                : run.offline
-                    ? "Restart this seed for a fresh blank VAB. Exiting discards the one-off save. Retain converts it to a normal Sandbox save."
-                    : "Starting a new official attempt discards this attempt and draws a server seed. Retain converts this save to a normal Sandbox save.");
+            if (pendingReport) Text("Server confirmation pending. Leaving or restarting stops retries. An in-flight report may still arrive.");
+            else if (finished) Text("Return to close the temporary save, or keep it as a Sandbox. Saved results stay on the server.");
+            else if (matchRun) Text("A forfeit gives your opponent the win.");
+            else Text(run.offline ? "Restart this seed for a fresh blank VAB."
+                : "A new official attempt ends this attempt and draws a random seed.");
             if (!run.retained)
             {
                 GUI.enabled = true; // End/restart cancels request or backoff; retry itself stays serialized above.
-                if (!matchRun && GUILayout.Button(run.offline ? "Restart same seed (discard this attempt)" : "New official attempt (random seed)"))
+                if (!matchRun && GUILayout.Button(run.offline ? (finished ? "Practice same seed again" : "Restart same seed (discard this attempt)") : "New official attempt (random seed)"))
                 { var restartError = RestartSoloRun(); if (restartError != null) diskError = restartError; }
                 if (matchRun && (Running || matchResetPending || run.state == "invalid"))
                 {
@@ -2338,9 +2355,9 @@ namespace Kspsr.KspMod
                 }
                 else
                 {
-                    if (GUILayout.Button("Retain as local Sandbox + Main Menu")) EndChallenge(true);
-                    if (GUILayout.Button(Running ? "Stop and discard run" : "Exit to Main Menu (discard run)")) EndChallenge(false);
-                    if (GUILayout.Button("Stop and download run data") && ExportRunData(true)) EndChallenge(false);
+                    if (GUILayout.Button("Save as local Sandbox and return to Main Menu")) EndChallenge(true);
+                    if (GUILayout.Button(finished ? "Return to Main Menu" : "Stop and discard run")) EndChallenge(false);
+                    if (!finished && GUILayout.Button("Stop and download run data") && ExportRunData(true)) EndChallenge(false);
                 }
                 GUI.enabled = true;
             }
