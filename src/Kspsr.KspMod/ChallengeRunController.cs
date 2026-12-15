@@ -277,7 +277,7 @@ namespace Kspsr.KspMod
             if (headToHead && platform == RuntimePlatform.WindowsPlayer)
                 return "Head to Head needs a Windows integrity baseline on the server. Official solo is available.";
 
-            var error = CleanInstall.CheckGameData(root);
+            var error = CleanInstall.CheckGameData(root, platform == RuntimePlatform.WindowsPlayer);
             if (error != null) return error;
             foreach (var loaded in AssemblyLoader.loadedAssemblies)
             {
