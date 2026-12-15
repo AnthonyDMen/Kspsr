@@ -54,4 +54,4 @@ jobs:
           gh release create "v0.1.${{ github.run_number }}" \
             dist/kspsr-mod.zip dist/kspsr-launcher-linux.zip kspsr-launcher-windows.zip \
             --title "KSPSR test build ${{ github.run_number }}" \
-            --notes "Development build for KSP 1.12.5. Official solo play requires a server running the matching seed policy. Windows official integrity verification is not yet supported."
+            --notes "Development build for KSP 1.12.5. Official solo play supports Windows and Linux Steam and requires a server running the matching seed policy. Head to Head currently uses the Linux Steam integrity baseline."

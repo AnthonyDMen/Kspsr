@@ -24,7 +24,7 @@ namespace Kspsr.KspMod
             var dataFolder = Directory.Exists(Path.Combine(root, "KSP_x64_Data")) ? "KSP_x64_Data" : "KSP_Data";
             string[] parts;
             if (fileId == "ksp-managed-assembly") parts = new[] { dataFolder, "Managed", "Assembly-CSharp.dll" };
-            else if (fileId == "ksp-build-id") parts = new[] { "buildID.txt" };
+            else if (fileId == "ksp-build-id") parts = new[] { BuildIdFile(root) };
             else if (fileId == "ksp-assets") parts = new[] { dataFolder, "Managed", "KSPAssets.dll" };
             else if (fileId == "ksp-firstpass") parts = new[] { dataFolder, "Managed", "Assembly-CSharp-firstpass.dll" };
             else if (fileId == "unity-core") parts = new[] { dataFolder, "Managed", "UnityEngine.CoreModule.dll" };
@@ -49,11 +49,18 @@ namespace Kspsr.KspMod
             if (!after.Exists || after.Length != length || after.LastWriteTimeUtc != write) throw new IOException("Integrity sample changed during hashing.");
             return BitConverter.ToString(digest).Replace("-", "").ToLowerInvariant();
         }
+
+        private static string BuildIdFile(string root)
+        {
+            return Directory.Exists(Path.Combine(root, "KSP_x64_Data")) &&
+                File.Exists(Path.Combine(root, "buildID64.txt")) ? "buildID64.txt" : "buildID.txt";
+        }
+
         internal static string Storefront(string root)
         {
             try
             {
-                var path = Path.Combine(Path.GetFullPath(root), "buildID.txt");
+                var path = Path.Combine(Path.GetFullPath(root), BuildIdFile(root));
                 if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0 || new FileInfo(path).Length > 4096) return "unknown";
                 foreach (var line in File.ReadAllLines(path))
                     if (line.Trim().StartsWith("distribution name", StringComparison.OrdinalIgnoreCase))

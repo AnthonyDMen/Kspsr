@@ -267,11 +267,15 @@ namespace Kspsr.KspMod
             return field != null && field.FieldType == typeof(bool) && (bool)field.GetValue(target);
         }
 
-        internal static string OfficialInstallError()
+        internal static string OfficialInstallError(bool headToHead = false)
         {
             var root = KSPUtil.ApplicationRootPath;
-            if (Application.platform != RuntimePlatform.LinuxPlayer || ObservedGameVersion() != "1.12.5.3190" || IntegritySampler.Storefront(root) != "steam")
-                return "Official runs require KSP 1.12.5.3190 on Linux Steam. Offline practice is available.";
+            var platform = Application.platform;
+            if (platform != RuntimePlatform.LinuxPlayer && platform != RuntimePlatform.WindowsPlayer ||
+                ObservedGameVersion() != "1.12.5.3190" || IntegritySampler.Storefront(root) != "steam")
+                return "Official solo runs require KSP 1.12.5.3190 from Steam on Windows or Linux.";
+            if (headToHead && platform == RuntimePlatform.WindowsPlayer)
+                return "Head to Head needs a Windows integrity baseline on the server. Official solo is available.";
 
             var error = CleanInstall.CheckGameData(root);
             if (error != null) return error;
@@ -413,7 +417,7 @@ namespace Kspsr.KspMod
             if (HasActiveRun) return "Finish or abandon the current run first.";
             if (!offline)
             {
-                var installError = OfficialInstallError();
+                var installError = OfficialInstallError(!string.IsNullOrEmpty(attempt.matchId));
                 if (installError != null) { QueueDiscard(attempt, apiUrl); return installError; }
                 try { AttemptClientPolicy.ValidateIssued(attempt); }
                 catch (FormatException) { return "The server could not authorize this attempt. Refresh the API and try again."; }
@@ -1926,7 +1930,7 @@ namespace Kspsr.KspMod
         private IEnumerator ResetMatchAttempt()
         {
             if (busy || !matchRun || run == null || currentAttempt == null || currentAccount == null) yield break;
-            var installError = OfficialInstallError();
+            var installError = OfficialInstallError(true);
             if (installError != null) { diskError = installError; yield break; }
             busy = true;
             matchResetPending = true;

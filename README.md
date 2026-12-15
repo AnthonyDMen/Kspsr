@@ -8,9 +8,9 @@ Get the mod or an optional launcher from the [latest GitHub release](https://git
 
 - [Manual mod ZIP](https://github.com/AnthonyDMen/Kspsr/releases/latest/download/kspsr-mod.zip). Extract it and copy `GameData/KSPSR` into a clean KSP 1.12.5 game’s `GameData` folder. Launch that copy of KSP and open KSPSR on the main menu.
 - [Linux launcher](https://github.com/AnthonyDMen/Kspsr/releases/latest/download/kspsr-launcher-linux.zip) requires Python 3 with Tk.
-- [Windows launcher](https://github.com/AnthonyDMen/Kspsr/releases/latest/download/kspsr-launcher-windows.zip) includes a standalone executable. Official online verification currently uses the Linux Steam baseline.
+- [Windows launcher](https://github.com/AnthonyDMen/Kspsr/releases/latest/download/kspsr-launcher-windows.zip) includes a standalone executable.
 
-Official solo and head-to-head runs require KSP 1.12.5.3190 on Linux Steam with KSPSR as the only mod. Stock DLC can stay installed. Offline practice works on Windows and does not apply the official clean-install check.
+Official solo runs require the Steam build of KSP 1.12.5.3190 on Windows or Linux with KSPSR as the only mod. Stock DLC can stay installed. Head to Head currently uses the Linux Steam integrity baseline. Both platforms support offline practice.
 
 During a run, **Download run data** saves a JSON snapshot in `KSPSR Run Exports` inside the KSP folder. **Stop and download run data** exports and exits the attempt. For an active head-to-head round, choose the forfeit-and-download option in the forfeit confirmation. After a finish, **Download completed run data** saves a copy while normal online submission continues. Server-accepted official solo finishes appear on the web leaderboard. Exports include run IDs, seed, timing, and available evidence. The game and account tokens stay private.
 

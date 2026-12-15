@@ -573,7 +573,7 @@ namespace Kspsr.KspMod
         private IEnumerator ReadyMatch()
         {
             if (busy || client == null || match == null) yield break;
-            var installError = ChallengeRunController.OfficialInstallError();
+            var installError = ChallengeRunController.OfficialInstallError(true);
             if (installError != null) { matchNotice = installError; yield break; }
             busy = true; ApiReply<HeadToHeadMatch> reply = null;
             yield return client.ReadyMatch(match.matchId, value => reply = value);
@@ -694,7 +694,7 @@ namespace Kspsr.KspMod
                     if (state == "running" && !busy && !matchStarting)
                     {
                         if (controller == null) { matchNotice = "Challenge controller is unavailable; create a new match."; yield break; }
-                        var installError = ChallengeRunController.OfficialInstallError();
+                        var installError = ChallengeRunController.OfficialInstallError(true);
                         if (installError != null) { matchNotice = installError; yield break; }
                         matchStarting = true;
                         var id = match.matchId;
