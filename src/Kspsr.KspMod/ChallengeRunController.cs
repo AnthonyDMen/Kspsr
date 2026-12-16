@@ -206,7 +206,7 @@ namespace Kspsr.KspMod
                         yield return sender.DiscardAttempt(pending.attemptId, pending.credential, result => reply = result);
                         if (reply != null && (reply.StatusCode == 404 ||
                             reply.Success && reply.Value.attemptId == pending.attemptId && reply.Value.runId == pending.runId &&
-                            (reply.Value.status == "discarded" || reply.Value.status == "accepted" || reply.Value.status == "superseded")))
+                            (reply.Value.status == "discarded" || reply.Value.status == "accepted" || reply.Value.status == "superseded" || reply.Value.status == "server-error")))
                         {
                             try
                             {
@@ -1336,11 +1336,19 @@ namespace Kspsr.KspMod
                 yield return sender.SendCheckpoint(attempt.attemptId, session.PendingJson, value => reply = value);
                 if (!ReferenceEquals(checkpoints, session) || !ReferenceEquals(currentAttempt, attempt)) yield break;
                 if (reply != null && reply.Success && session.Acknowledge(reply.Value, CheckpointNow())) yield break;
+                if (reply?.CheckId == "server-error")
+                {
+                    session.Disable();
+                    EndRunForServerError();
+                    yield break;
+                }
                 if (reply != null && reply.StatusCode >= 400 && reply.StatusCode < 500 &&
                     reply.StatusCode != 408 && reply.StatusCode != 429)
                 { session.Disable(); yield break; }
                 if (reply != null && reply.StatusCode == 429 && reply.RetryAfterSeconds > 30)
                     session.NextTry = CheckpointNow() + Math.Min(reply.RetryAfterSeconds, 300);
+                else if (reply != null && reply.TransientFailure && reply.StatusCode != 429)
+                    session.NextTry = CheckpointNow() + 5;
             }
             finally
             {
@@ -1740,6 +1748,24 @@ namespace Kspsr.KspMod
             return session.Active(run, ReferenceEquals(run, submitted) && submitted.state == "completed" && !submitted.retained &&
                 InRunSave && !discardAfterScene && HighLogic.CurrentGame != null && HighLogic.LoadedScene != GameScenes.MAINMENU);
         }
+        private void EndRunForServerError()
+        {
+            if (run == null || run.serverAccepted) return;
+            const string reason = "Server error. The server was unavailable for more than 60 seconds.";
+            if (matchRun)
+            {
+                FinishMatchRound(reason + " No win or loss.");
+                return;
+            }
+            CancelSubmission(reason);
+            if (Running) Invalidate(reason);
+            run.invalidReason = reason;
+            run.submission = "The server discarded this attempt.";
+            run.state = "server-error";
+            timer.Stop();
+            visible = true;
+            SaveLocal();
+        }
         private void CancelSubmission(string reason)
         {
             if (submissionSession == null) return;
@@ -1842,6 +1868,7 @@ namespace Kspsr.KspMod
                         yield break;
                     }
                     var error = response == null ? "Submission interrupted." : response.Error;
+                    if (response?.CheckId == "server-error") { EndRunForServerError(); yield break; }
                     if (response != null && response.StatusCode == 422 && !response.OfficialRetryable)
                     {
                         submitted.submission = error + " This result is not official and cannot be retried; start a new attempt.";
@@ -2377,7 +2404,7 @@ namespace Kspsr.KspMod
             scroll = GUILayout.BeginScrollView(scroll, GUILayout.Height(Mathf.Max(70, window.height - 70)));
             var oldColor = GUI.color;
             GUI.color = run.state == "invalid" ? Color.red : run.state == "completed" ? Color.green : Color.white;
-            Text(run.state == "invalid" ? "INVALID RUN — submission disabled" : run.state == "resetting" ? "RESETTING ATTEMPT" : run.state == "match-ended" ? "HEAD TO HEAD — ROUND ENDED" : run.state == "completed" ? ChallengeName.ToUpperInvariant() + (run.offline ? " COMPLETE — OFFLINE PRACTICE" : " COMPLETE — ONLINE") : (run.offline ? "OFFLINE PRACTICE" : "ONLINE RUN — LIVE CHECKS"));
+            Text(run.state == "server-error" ? "SERVER ERROR — ATTEMPT CLOSED" : run.state == "invalid" ? "INVALID RUN — submission disabled" : run.state == "resetting" ? "RESETTING ATTEMPT" : run.state == "match-ended" ? "HEAD TO HEAD — ROUND ENDED" : run.state == "completed" ? ChallengeName.ToUpperInvariant() + (run.offline ? " COMPLETE — OFFLINE PRACTICE" : " COMPLETE — ONLINE") : (run.offline ? "OFFLINE PRACTICE" : "ONLINE RUN — LIVE CHECKS"));
             GUI.color = oldColor;
             if (run.accountLinked) Text("Pilot: " + run.participantLabel);
             if (matchRun) Text(matchWinningClock == "verified" ? "Race: first verified finish" : "Race: " + (matchWinningClock == "game" ? "game time" : "real time"));
@@ -2386,8 +2413,8 @@ namespace Kspsr.KspMod
             if (DockRun) Text("Target: " + run.parameters.targetTemplateName);
             Text("REAL  " + Clock(RealElapsed()));
             Text(GameClockLabel());
-            var finished = HasCompletion || run.state == "match-ended";
-            var pendingReport = HasCompletion && !run.offline && !run.serverAccepted && run.state != "match-ended";
+            var finished = HasCompletion || run.state == "match-ended" || run.state == "server-error";
+            var pendingReport = HasCompletion && !run.offline && !run.serverAccepted && run.state == "completed";
             if (!finished && checkpoints != null) Text("Checks: " + (checkpoints.LiveOutcome == "pass" ? "passing" : checkpoints.LiveOutcome == "review" ? "review" : checkpoints.LiveOutcome == "missing" ? "missing data" : "pending") +
                 (checkpoints.Enabled && checkpoints.PendingJson != null ? " · retrying" : !checkpoints.Enabled ? " · offline" : ""));
             if (HighLogic.LoadedSceneIsEditor && run.metrics.craftCostFunds > 0)

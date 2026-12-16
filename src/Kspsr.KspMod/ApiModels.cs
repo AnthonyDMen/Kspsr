@@ -4,7 +4,7 @@ namespace Kspsr.KspMod
 {
     // Public-field wire DTOs are shared with the .NET Framework-compatible JSON client.
     [Serializable] public sealed class Health { public string status; public string apiVersion; }
-    [Serializable] public sealed class ApiProblem { public string title; public string detail; public bool retryable; public ServerRunDecision serverDecision; }
+    [Serializable] public sealed class ApiProblem { public string title; public string detail; public string checkId; public bool retryable; public ServerRunDecision serverDecision; }
     [Serializable] public sealed class AttemptRequest
     {
         public string challengeId;

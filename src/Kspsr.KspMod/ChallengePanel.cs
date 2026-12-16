@@ -627,7 +627,7 @@ namespace Kspsr.KspMod
                         ApiReply<HeadToHeadMatch> reply = null;
                         yield return client.MatchPresence(id, value => reply = value);
                         if (reply != null && !reply.Success && match != null && match.matchId == id)
-                            matchNotice = "Server connection interrupted; reconnect quickly to avoid a disconnect loss.";
+                            matchNotice = "Connection interrupted. Waiting for the server…";
                     }
                     yield return new WaitForSecondsRealtime(5f);
                 }
@@ -676,6 +676,7 @@ namespace Kspsr.KspMod
                 return "Your opponent won. Your round has ended.";
             }
             if (match.status == "unverified") return "Checks incomplete. No win or loss.";
+            if (match.outcome == "server-error") return "Server error. The round was cancelled with no win or loss.";
             if (match.status == "incomplete") return match.outcome == "missed-start"
                 ? "A pilot missed the start. No win or loss." : "Round ended without a winner.";
             return match.status == "finishing" ? "Server finalizing the result…" : "Waiting for a verified finish.";
@@ -725,7 +726,7 @@ namespace Kspsr.KspMod
                     var state = match.status;
                     if (state == "completed" || state == "unverified" || state == "incomplete")
                     {
-                        if (state == "incomplete" && match.outcome == "missed-start") matchNotice = "A player missed the start. Create a new match; no win or loss was awarded.";
+                        matchNotice = MatchResultText();
                         yield break;
                     }
                     if (state == "running" && !busy && !matchStarting)

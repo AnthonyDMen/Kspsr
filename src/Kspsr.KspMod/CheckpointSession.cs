@@ -34,7 +34,7 @@ namespace Kspsr.KspMod
             }
             if (latestType == "vab-ready") return "prepared";
             if (lastPhase != "launched" && lastPhase != "flying") return "launched";
-            return secondsSinceSuccess >= 60 ? "flying" : null;
+            return secondsSinceSuccess >= 45 ? "flying" : null;
         }
 
         internal CheckpointSession(AttemptIssued attempt)

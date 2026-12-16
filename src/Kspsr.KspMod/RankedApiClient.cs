@@ -16,6 +16,7 @@ namespace Kspsr.KspMod
         public bool TransientFailure;
         public double RetryAfterSeconds;
         public bool OfficialRetryable;
+        internal string CheckId;
         internal bool PinRejected;
         public bool Success { get { return Error == null && Value != null; } }
     }
@@ -243,6 +244,7 @@ namespace Kspsr.KspMod
                     try
                     {
                         var problem = WireJson.FromJson<ApiProblem>(body);
+                        reply.CheckId = problem.checkId;
                         if (status == 422) reply.OfficialRetryable = problem.retryable;
                         if (!string.IsNullOrWhiteSpace(problem.detail)) reply.Error += " " + problem.detail;
                         else if (!string.IsNullOrWhiteSpace(problem.title)) reply.Error += " " + problem.title;
