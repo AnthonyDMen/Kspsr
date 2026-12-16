@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """KSPSR local instance manager. Requires Python 3 with Tk for the graphical UI."""
 import hashlib
+import ipaddress
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -15,7 +16,9 @@ import urllib.parse
 import csv
 
 MARKER = '.kspsr-instance.json'
-EXCLUDED_ROOT = {'saves', 'CKAN', 'Plugins', 'Screenshots', 'UserLoadingScreens', 'KSP.log', 'output_log.txt', 'PartDatabase.cfg', 'settings.cfg', MARKER}
+INSTALL_RECORD = '.kspsr-last-install.json'
+PIN_PATH = 'GameData/KSPSR/PluginData/lan-certificate-pin.txt'
+EXCLUDED_ROOT = {'saves', 'CKAN', 'Plugins', 'Screenshots', 'UserLoadingScreens', 'KSP.log', 'output_log.txt', 'PartDatabase.cfg', 'settings.cfg', MARKER, INSTALL_RECORD}
 MAX_FILE = 32 * 1024 * 1024
 MAX_ARCHIVE = 128 * 1024 * 1024
 GITHUB_RELEASE = 'https://api.github.com/repos/AnthonyDMen/KSPSR/releases/latest'
@@ -110,7 +113,59 @@ def create_instance(source, destination):
             shutil.rmtree(stage)
     return destination
 
-def install_package(folder, archive_path):
+def pin_origin(data):
+    try:
+        header, origin, digest = data.decode('ascii').splitlines() if len(data) <= 512 else []
+        parsed = urllib.parse.urlsplit(origin)
+        if (header == 'KSPSR-LAN-PIN-v1' and parsed.scheme == 'https' and parsed.hostname
+            and parsed.username is None and parsed.password is None and not parsed.path and not parsed.query
+            and not parsed.fragment and origin == 'https://' + parsed.netloc
+            and (parsed.port is None or 1 <= parsed.port <= 65535)
+            and re.fullmatch(r'[0-9a-f]{64}', digest)):
+            return origin
+    except ValueError:
+        pass
+    raise LauncherError('This LAN certificate pin is invalid. Get a fresh LAN ZIP from your server’s download page.')
+
+def read_pin_origin(folder):
+    path = folder / PIN_PATH
+    if path.is_symlink():
+        raise LauncherError('Get a fresh LAN ZIP from your server. The certificate pin must be a regular file.')
+    if path.is_file():
+        with path.open('rb') as source:
+            return pin_origin(source.read(513))
+    return None
+
+def configured_for_lan(folder):
+    settings = folder / 'GameData/KSPSR/PluginData/settings.cfg'
+    if settings.is_file():
+        with settings.open(encoding='utf-8', errors='replace') as source:
+            match = re.search(r'(?m)^\s*apiHost\s*=\s*([^\s]+)', source.read(16384))
+        if match:
+            host = match[1].strip('[]')
+            try:
+                address = ipaddress.ip_address(host)
+            except ValueError:
+                return host.lower().endswith('.local')
+            if not address.is_loopback:
+                return address.is_private or address.is_link_local
+    return read_pin_origin(folder) is not None
+
+def replace_instance_file(folder, name, data):
+    path = folder.joinpath(*PurePosixPath(name).parts)
+    if folder not in path.resolve().parents:
+        raise LauncherError('The installation path points outside the selected instance.')
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temp = tempfile.mkstemp(prefix='.kspsr-update-', dir=str(path.parent))
+    try:
+        with os.fdopen(fd, 'wb') as output:
+            output.write(data)
+        os.replace(temp, path)
+    finally:
+        if os.path.exists(temp):
+            os.unlink(temp)
+
+def install_package(folder, archive_path, *, require_lan=False, source='ZIP'):
     folder = instance(folder)
     if game_running(folder):
         raise LauncherError('Close this KSPSR game instance before updating the mod.')
@@ -119,6 +174,7 @@ def install_package(folder, archive_path):
         raise LauncherError('The selected ZIP is too large to be a KSPSR package.')
     files = {}
     total_size = 0
+    version = None
     with zipfile.ZipFile(archive_path) as archive:
         for entry in archive.infolist():
             if entry.is_dir():
@@ -127,6 +183,10 @@ def install_package(folder, archive_path):
             parts = PurePosixPath(name).parts
             if '\\' in name or name.startswith('/') or '..' in parts:
                 raise LauncherError('The package contains an unsafe path.')
+            if name == 'VERSION.txt' and entry.file_size <= 40:
+                candidate = archive.read(entry).decode('ascii', errors='replace').strip()
+                if re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', candidate):
+                    version = candidate
             if len(parts) >= 2 and parts[:2] == ('GameData', 'KSPSR'):
                 allowed = (len(parts) == 4 and parts[2] == 'Plugins' and parts[3].lower().endswith('.dll')) or (parts == ('GameData', 'KSPSR', 'PluginData', 'lan-certificate-pin.txt'))
                 if not allowed:
@@ -141,28 +201,25 @@ def install_package(folder, archive_path):
         raise LauncherError('The package does not contain GameData/KSPSR/Plugins/KSPSR.dll.')
     if sum(len(value) for value in files.values()) > MAX_ARCHIVE:
         raise LauncherError('The unpacked package is too large.')
+    if require_lan and PIN_PATH not in files:
+        raise LauncherError('That ZIP is for the public build. Get the LAN ZIP from the server’s download page.')
+    origin = pin_origin(files[PIN_PATH]) if PIN_PATH in files else read_pin_origin(folder)
+    digest = hashlib.sha256(archive_path.read_bytes()).hexdigest()
     # Install only owned plugin files. Never replace settings or account tokens.
     for name, contents in files.items():
-        path = folder.joinpath(*PurePosixPath(name).parts)
-        resolved = path.resolve()
-        if folder not in resolved.parents:
-            raise LauncherError('The installation path points outside the selected instance.')
-        path.parent.mkdir(parents=True, exist_ok=True)
-        fd, temp = tempfile.mkstemp(prefix='.kspsr-update-', dir=str(path.parent))
-        try:
-            with os.fdopen(fd, 'wb') as output:
-                output.write(contents)
-            os.replace(temp, path)
-        finally:
-            if os.path.exists(temp):
-                os.unlink(temp)
-    return hashlib.sha256(archive_path.read_bytes()).hexdigest()
+        replace_instance_file(folder, name, contents)
+    diagnostic = dict(instance=str(folder), source=source, package=archive_path.name, version=version,
+                      sha256=digest, lanOrigin=origin, pin='installed' if PIN_PATH in files else 'preserved' if origin else 'absent')
+    replace_instance_file(folder, INSTALL_RECORD, json.dumps(diagnostic, indent=2).encode('utf-8') + b'\n')
+    return digest
 
 def install_latest_release(folder):
     """Download the latest public KSPSR release and validate GitHub's digest."""
     folder = instance(folder)
     if game_running(folder):
         raise LauncherError('Close this KSPSR game instance before updating the mod.')
+    if configured_for_lan(folder):
+        raise LauncherError('This copy is set up for LAN play. Download the latest LAN ZIP from your server and choose Install LAN ZIP.')
     request = urllib.request.Request(GITHUB_RELEASE, headers={'Accept': 'application/vnd.github+json', 'User-Agent': 'KSPSR-Launcher'})
     with urllib.request.urlopen(request, timeout=20) as response:
         raw = response.read(1024 * 1024 + 1)
@@ -193,7 +250,7 @@ def install_latest_release(folder):
     with tempfile.TemporaryDirectory(prefix='kspsr-release-') as directory:
         archive = Path(directory) / RELEASE_ASSET
         archive.write_bytes(data)
-        install_package(folder, archive)
+        install_package(folder, archive, source='GitHub')
     return release.get('tag_name') or 'latest release'
 
 def launch(folder):
@@ -217,7 +274,7 @@ def main():
     import threading
     import tkinter as tk
     from tkinter import filedialog, messagebox, ttk
-    root = tk.Tk(); root.title('KSPSR Launcher'); root.geometry('760x350'); root.minsize(700, 300)
+    root = tk.Tk(); root.title('KSPSR Launcher'); root.geometry('860x350'); root.minsize(800, 300)
     source = tk.StringVar(value=default_source())
     target = tk.StringVar(value=str(Path.home() / ('Documents' if sys.platform == 'win32' else 'Games') / 'KSPSR'))
     package = tk.StringVar(); status = tk.StringVar(value='Choose your installed KSP folder and a new instance folder.')
@@ -261,10 +318,11 @@ def main():
         button = ttk.Button(buttons, text=label, command=command); button.pack(side='left', padx=(0, 8)); actions.append(button)
     add('Create instance', lambda: run_work('Copying KSP into a new instance…', lambda: create_instance(source.get(), target.get()), lambda result: 'Instance created. Select a KSPSR mod ZIP and install it.'))
     add('Install / update mod', lambda: run_work('Installing KSPSR…', lambda: install_package(target.get(), package.get()), lambda result: 'KSPSR installed. Package SHA-256: ' + result[:12] + '…'))
+    add('Install LAN ZIP', lambda: run_work('Installing the LAN build…', lambda: install_package(target.get(), package.get(), require_lan=True, source='LAN ZIP'), lambda result: 'LAN build installed with the server certificate pin.'))
     add('Update from GitHub', lambda: run_work('Checking GitHub for the latest KSPSR release…', lambda: install_latest_release(target.get()), lambda result: 'Installed KSPSR ' + result + '.'))
     add('Launch KSPSR', lambda: run_work('Starting KSP…', lambda: launch(target.get()), lambda result: 'KSP started. Close it before updating the mod.'))
     ttk.Label(frame, textvariable=status, wraplength=600).grid(row=4, column=0, columnspan=3, sticky='w', pady=6)
-    ttk.Label(frame, text='Use your own installed KSP and a mod ZIP from your KSPSR server.', wraplength=600).grid(row=5, column=0, columnspan=3, sticky='w')
+    ttk.Label(frame, text='For a LAN playtest, use Install LAN ZIP with the ZIP from your server. GitHub updates are for public builds.', wraplength=680).grid(row=5, column=0, columnspan=3, sticky='w')
     root.mainloop()
 
 if __name__ == '__main__':

@@ -1,6 +1,8 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Net;
+using System.Net.Sockets;
 using System.Text;
 using System.Threading.Tasks;
 using UnityEngine;
@@ -46,25 +48,41 @@ namespace Kspsr.KspMod
         public IEnumerator Ready(Action<ApiReply<Health>> done)
         {
             const string path = "/api/v1/health/ready";
-            var pin = LinuxLanPin();
+            var pin = LocalLanPin();
             bool alreadyManaged = UseManagedLan(pin);
             ApiReply<Health> reply = null;
             yield return Send("GET", path, null, (ApiReply<Health> result) => reply = result);
             if (!disposed && !alreadyManaged && pin != null && reply != null &&
                 reply.StatusCode == 0 && reply.TransientFailure && !reply.PinRejected)
             {
+                Debug.Log("[KSPSR] Unity HTTPS could not connect to " + baseUrl + ". Trying managed HTTPS with the installed certificate pin.");
                 yield return SendManaged("GET", path, null, false, pin, (ApiReply<Health> result) => reply = result);
                 if (!disposed && reply != null && reply.Success && reply.Value.status == "ready" && reply.Value.apiVersion == "1")
                 {
                     managedLanOrigins[baseUrl] = pin;
                     Debug.Log("[KSPSR] Connected to the pinned LAN server using the managed HTTPS transport.");
                 }
+                else if (!disposed) Debug.LogWarning("[KSPSR] Managed HTTPS did not confirm LAN server readiness.");
             }
             done(reply);
         }
 
-        private string LinuxLanPin() => Application.platform == RuntimePlatform.LinuxPlayer
-            ? LanCertificatePinPolicy.Read(KSPUtil.ApplicationRootPath, baseUrl) : null;
+        private string LocalLanPin() => LanCertificatePinPolicy.Read(KSPUtil.ApplicationRootPath, baseUrl);
+
+        private string LanSetupHint()
+        {
+            var origin = LanCertificatePinPolicy.PackagedOrigin(KSPUtil.ApplicationRootPath);
+            if (origin != null) return " The installed LAN ZIP is for " + origin + ". Check the Server URL or install the LAN ZIP for this server.";
+            var uri = new Uri(baseUrl);
+            IPAddress address;
+            if (uri.Scheme != "https" || !IPAddress.TryParse(uri.Host.Trim('[', ']'), out address) || IPAddress.IsLoopback(address))
+                return "";
+            var octets = address.GetAddressBytes();
+            bool local = address.AddressFamily == AddressFamily.InterNetwork
+                ? octets[0] == 10 || octets[0] == 172 && octets[1] >= 16 && octets[1] <= 31 || octets[0] == 192 && octets[1] == 168
+                : address.IsIPv6LinkLocal || (octets[0] & 254) == 252;
+            return local ? " No LAN certificate pin is installed for this URL. Open the server’s Get the mod page and install its LAN ZIP into this KSP copy." : "";
+        }
 
         private bool UseManagedLan(string pin)
         {
@@ -137,7 +155,7 @@ namespace Kspsr.KspMod
         private IEnumerator Send<T>(string method, string path, string json, Action<ApiReply<T>> done, bool accountAuth = false) where T : class
         {
             if (disposed) { done(new ApiReply<T> { Error = "API client was closed." }); yield break; }
-            var pin = LinuxLanPin();
+            var pin = LocalLanPin();
             if (UseManagedLan(pin))
             {
                 yield return SendManaged(method, path, json, accountAuth, pin, done);
@@ -177,10 +195,10 @@ namespace Kspsr.KspMod
                 yield return operation;
                 if (disposed) { done(new ApiReply<T> { Error = "API request was interrupted." }); yield break; }
                 var rejected = lanPin != null && lanPin.Rejected;
-                var connectionError = rejected ? "The LAN server certificate failed verification. Check the clock and install the current LAN ZIP."
+                var connectionError = rejected ? "The LAN server certificate did not match the installed pin or its validity dates. Check the clock and install the current server LAN ZIP."
                     : "Connection failed: " + request.error;
-                if (request.responseCode == 0 && lanPin == null && baseUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
-                    connectionError += " If using a LAN server ZIP, check that the certificate pin is installed for this URL.";
+                if (request.responseCode == 0 && lanPin == null)
+                    connectionError += LanSetupHint();
                 var reply = Parse<T>(request.responseCode, request.GetResponseHeader("Retry-After"),
                     request.downloadHandler.text, request.isNetworkError ? connectionError : null);
                 reply.PinRejected = rejected;
@@ -203,7 +221,15 @@ namespace Kspsr.KspMod
 
         private IEnumerator SendManaged<T>(string method, string path, string json, bool accountAuth, string pin, Action<ApiReply<T>> done) where T : class
         {
-            var request = new PinnedLanRequest(baseUrl + path, method, json, accountAuth ? accountToken : null, pin);
+            PinnedLanRequest request = null;
+            string setupError = null;
+            try { request = new PinnedLanRequest(baseUrl + path, method, json, accountAuth ? accountToken : null, pin); }
+            catch (Exception error) { setupError = "Managed LAN HTTPS could not start (" + error.GetType().Name + ")."; }
+            if (request == null)
+            {
+                done(new ApiReply<T> { Error = setupError, TransientFailure = true });
+                yield break;
+            }
             pendingLan.Add(request);
             var work = Task.Run(request.Run);
             try

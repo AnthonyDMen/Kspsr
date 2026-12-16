@@ -14,6 +14,7 @@ root = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('launcher', root / 'launcher/kspsr_launcher.py')
 launcher = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(launcher)
+lan_pin = 'KSPSR-LAN-PIN-v1\nhttps://192.168.1.10:5443\n' + 'a' * 64 + '\n'
 
 class LauncherChecks(unittest.TestCase):
     def setUp(self):
@@ -46,15 +47,44 @@ class LauncherChecks(unittest.TestCase):
         data = self.target / 'GameData/KSPSR/PluginData'; data.mkdir(parents=True)
         (data / 'online-token.txt').write_text('private')
         (data / 'settings.cfg').write_text('settings')
-        package = self.makezip({'GameData/KSPSR/Plugins/KSPSR.dll': b'first', 'GameData/KSPSR/PluginData/lan-certificate-pin.txt': 'pin'})
-        launcher.install_package(self.target, package)
+        package = self.makezip({'GameData/KSPSR/Plugins/KSPSR.dll': b'first', launcher.PIN_PATH: lan_pin, 'VERSION.txt': '0.1.20'})
+        launcher.install_package(self.target, package, require_lan=True)
+        with self.assertRaisesRegex(launcher.LauncherError, 'latest LAN ZIP'):
+            launcher.install_latest_release(self.target)
         package = self.makezip({'GameData/KSPSR/Plugins/KSPSR.dll': b'second'})
         launcher.install_package(self.target, package)
         self.assertEqual((self.target / 'GameData/KSPSR/Plugins/KSPSR.dll').read_bytes(), b'second')
         self.assertEqual((data / 'online-token.txt').read_text(), 'private')
         self.assertEqual((data / 'settings.cfg').read_text(), 'settings')
-        self.assertEqual((data / 'lan-certificate-pin.txt').read_text(), 'pin')
+        self.assertEqual((data / 'lan-certificate-pin.txt').read_text(), lan_pin)
+        self.assertEqual(json.loads((self.target / launcher.INSTALL_RECORD).read_text())['pin'], 'preserved')
         self.assertEqual((self.source / 'saves/private.sfs').read_text(), 'personal')
+
+    def test_fresh_lan_copy_requires_the_lan_zip_and_valid_pin(self):
+        launcher.create_instance(self.source, self.target)
+        packages = [
+            {},
+            {launcher.PIN_PATH: 'garbage'},
+            {launcher.PIN_PATH: lan_pin.replace('https://', 'http://')},
+        ]
+        for entries in packages:
+            package = self.makezip({'GameData/KSPSR/Plugins/KSPSR.dll': b'plugin', **entries})
+            with self.assertRaises(launcher.LauncherError):
+                launcher.install_package(self.target, package, require_lan=True)
+            self.assertFalse((self.target / 'GameData/KSPSR').exists())
+        package = self.makezip({'GameData/KSPSR/Plugins/KSPSR.dll': b'plugin', launcher.PIN_PATH: lan_pin})
+        launcher.install_package(self.target, package, require_lan=True)
+        record = json.loads((self.target / launcher.INSTALL_RECORD).read_text())
+        self.assertEqual(record['lanOrigin'], 'https://192.168.1.10:5443')
+        self.assertEqual(record['pin'], 'installed')
+
+    def test_missing_pin_with_saved_lan_settings_cannot_use_github_as_repair(self):
+        launcher.create_instance(self.source, self.target)
+        settings = self.target / 'GameData/KSPSR/PluginData/settings.cfg'
+        settings.parent.mkdir(parents=True)
+        settings.write_text('apiScheme = https\napiHost = 192.168.1.10\napiPort = 5443\n')
+        with self.assertRaisesRegex(launcher.LauncherError, 'latest LAN ZIP'):
+            launcher.install_latest_release(self.target)
     def test_refuses_existing_destination_and_unowned_update(self):
         with self.assertRaises(launcher.LauncherError): launcher.create_instance(self.source, self.source)
         with self.assertRaises(launcher.LauncherError): launcher.create_instance(self.source, self.source / 'nested')

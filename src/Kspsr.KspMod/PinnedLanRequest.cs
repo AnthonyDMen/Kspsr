@@ -5,7 +5,7 @@ using System.Text;
 
 namespace Kspsr.KspMod
 {
-    // Instance-scoped TLS validation for Linux players whose Unity transport cannot
+    // Instance-scoped TLS validation for players whose Unity transport cannot
     // reach the pinned LAN origin. No ambient proxy, redirects or global trust changes.
     internal sealed class PinnedLanRequest
     {
@@ -61,8 +61,8 @@ namespace Kspsr.KspMod
             }
             catch (WebException error)
             {
-                Error = certificateRejected ? "The LAN certificate failed verification. Check the laptop clock and install the current LAN ZIP."
-                    : "LAN connection failed (" + error.Status + "). Check access to the server HTTPS port from this laptop.";
+                Error = certificateRejected ? "The LAN certificate did not match the installed pin or its validity dates. Check the clock and install the current server LAN ZIP."
+                    : "Managed LAN HTTPS failed (" + error.Status + "). Check access to the server HTTPS port from this computer.";
             }
             catch (IOException) { Error = "Could not read the LAN response."; }
         }
