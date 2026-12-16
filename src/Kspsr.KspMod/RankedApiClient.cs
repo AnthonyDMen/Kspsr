@@ -150,7 +150,8 @@ namespace Kspsr.KspMod
             {
                 request = new UnityWebRequest(baseUrl + path, method);
                 lanPin = LanCertificatePin.For(KSPUtil.ApplicationRootPath, baseUrl);
-                if (lanPin != null) { request.certificateHandler = lanPin; request.redirectLimit = 0; }
+                request.redirectLimit = 0;
+                if (lanPin != null) request.certificateHandler = lanPin;
                 request.downloadHandler = new DownloadHandlerBuffer();
                 request.timeout = 10;
                 request.SetRequestHeader("Accept", "application/json");

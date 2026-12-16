@@ -18,8 +18,10 @@ jobs:
   windows-launcher:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.11'
       - name: Test launcher on Windows
@@ -31,7 +33,7 @@ jobs:
           $process = Start-Process -FilePath .\dist\KSPSR-Launcher.exe -ArgumentList '--self-test' -Wait -PassThru
           if ($process.ExitCode -ne 0) { throw "Launcher self-test failed: $($process.ExitCode)" }
           Compress-Archive -Path dist/KSPSR-Launcher.exe,launcher/README-windows.txt -DestinationPath kspsr-launcher-windows.zip
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: windows-launcher
           path: kspsr-launcher-windows.zip
@@ -43,15 +45,22 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: windows-launcher
       - name: Publish the packaged test build
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "v0.1.${{ github.run_number }}" \
+          version=$(unzip -p dist/kspsr-mod.zip VERSION.txt)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          project_version=$(sed -n 's/.*<Version>\(.*\)<\/Version>.*/\1/p' src/Kspsr.KspMod/Kspsr.KspMod.csproj)
+          [[ "$version" == "$project_version" ]]
+          unzip -p dist/kspsr-mod.zip GameData/KSPSR/Plugins/KSPSR.dll | strings | grep -F "${version}+" >/dev/null
+          gh release create "v$version" --target "$GITHUB_SHA" \
             dist/kspsr-mod.zip dist/kspsr-launcher-linux.zip kspsr-launcher-windows.zip \
-            --title "KSPSR test build ${{ github.run_number }}" \
+            --title "KSPSR v$version" \
             --notes "Development build for KSP 1.12.5. Official solo play supports Windows and Linux Steam and requires a server running the matching seed policy. Head to Head uses a separate integrity baseline for each platform."

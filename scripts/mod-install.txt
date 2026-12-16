@@ -1,0 +1,14 @@
+KSPSR Season 0 for Kerbal Space Program 1.12.5
+
+1. Close KSP. Use a clean copy of your KSP installation.
+2. Copy GameData/KSPSR in this ZIP into the game's GameData folder.
+3. Open KSPSR from the KSP main menu. The panel title shows the installed
+   release version. The same number appears in VERSION.txt in this ZIP.
+4. Choose Offline practice, or enter a server URL and pilot token in Settings.
+
+Official Solo and Head to Head support clean KSP 1.12.5.3190 Steam installations
+on Windows and Linux with KSPSR installed by itself. Stock DLC can remain.
+The launchers are optional. Kerbal Space Program is installed separately.
+
+Download run data writes a JSON copy to KSPSR Run Exports inside your KSP
+folder. The export contains run data without account or attempt credentials.

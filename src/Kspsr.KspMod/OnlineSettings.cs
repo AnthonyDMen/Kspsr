@@ -2,12 +2,15 @@ using System;
 using System.IO;
 using System.Net;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 
 namespace Kspsr.KspMod
 {
     internal static class OnlineSettings
     {
+        private const string ProtectedPrefix = "dpapi-v1:";
+        private static readonly bool OnWindows = Environment.OSVersion.Platform == PlatformID.Win32NT;
         [DllImport("libc", SetLastError = true, EntryPoint = "chmod")]
         private static extern int Chmod(string path, uint mode);
 
@@ -36,12 +39,7 @@ namespace Kspsr.KspMod
         internal static string LoadToken(string path)
         {
             if (!File.Exists(path)) return "";
-            if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) throw new IOException("Token file must not be a symbolic link.");
-            if ((Environment.OSVersion.Platform == PlatformID.Unix || Environment.OSVersion.Platform == PlatformID.MacOSX) && Chmod(path, 384) != 0)
-                throw new IOException("Could not restrict token-file permissions.");
-            var info = new FileInfo(path);
-            if (info.Length > 256) throw new IOException("Token file has an invalid length.");
-            var token = File.ReadAllText(path, Encoding.UTF8).Trim();
+            var token = LoadPrivateText(path).Trim();
             if (!ValidToken(token)) throw new IOException("Stored account token is invalid. Enter a new token in Settings.");
             return token;
         }
@@ -55,12 +53,36 @@ namespace Kspsr.KspMod
             if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) throw new IOException("Private file must not be a symbolic link.");
             if ((Environment.OSVersion.Platform == PlatformID.Unix || Environment.OSVersion.Platform == PlatformID.MacOSX) && Chmod(path, 384) != 0)
                 throw new IOException("Could not restrict private-file permissions.");
-            if (new FileInfo(path).Length > 4096) throw new IOException("Private file is too large.");
-            return File.ReadAllText(path, Encoding.UTF8);
+            if (new FileInfo(path).Length > (OnWindows ? 8192 : 4096)) throw new IOException("Private file is too large.");
+            var text = File.ReadAllText(path, Encoding.UTF8);
+            if (!OnWindows) return text;
+            if (!text.StartsWith(ProtectedPrefix, StringComparison.Ordinal))
+            {
+                SavePrivateText(path, text);
+                return text;
+            }
+            try
+            {
+                var bytes = Convert.FromBase64String(text.Substring(ProtectedPrefix.Length));
+                return Encoding.UTF8.GetString(ProtectedData.Unprotect(bytes, null, DataProtectionScope.CurrentUser));
+            }
+            catch (Exception error) when (error is FormatException || error is CryptographicException)
+            {
+                throw new IOException("Windows could not read this installation's saved credentials. Reconnect your pilot account.");
+            }
         }
         internal static void SavePrivateText(string path, string text)
         {
             if (text == null || Encoding.UTF8.GetByteCount(text) > 4096) throw new ArgumentException("Private data is invalid or too large.");
+            if (OnWindows)
+            {
+                try
+                {
+                    var bytes = ProtectedData.Protect(Encoding.UTF8.GetBytes(text), null, DataProtectionScope.CurrentUser);
+                    text = ProtectedPrefix + Convert.ToBase64String(bytes);
+                }
+                catch (CryptographicException) { throw new IOException("Windows could not protect this installation's saved credentials."); }
+            }
             var directory = Path.GetDirectoryName(path);
             if (string.IsNullOrEmpty(directory)) throw new IOException("Token directory is unavailable.");
             Directory.CreateDirectory(directory);

@@ -243,7 +243,7 @@ namespace Kspsr.KspMod
                 window.height = Mathf.Min(640, Screen.height - 20);
                 window.x = Mathf.Clamp(window.x, 10, Mathf.Max(10, Screen.width - window.width - 10));
                 window.y = Mathf.Clamp(window.y, 10, Mathf.Max(10, Screen.height - window.height - 10));
-                window = GUILayout.Window(19327361, window, Draw, "KSPSR Challenges",
+                window = GUILayout.Window(19327361, window, Draw, "KSPSR Challenges · v" + typeof(ChallengePanel).Assembly.GetName().Version.ToString(3),
                     GUILayout.Width(window.width), GUILayout.Height(window.height));
             }
             finally { GUI.skin = previousSkin; GUI.enabled = previousEnabled; }
