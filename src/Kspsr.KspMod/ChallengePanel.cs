@@ -49,6 +49,8 @@ namespace Kspsr.KspMod
         private bool matchPresenceRunning;
         private bool matchForfeiting;
         private bool showChallengeDetails;
+        private bool testingLatency;
+        private string latencyResult = "";
 
         public void Awake()
         {
@@ -765,7 +767,7 @@ namespace Kspsr.KspMod
         private void DrawSettings()
         {
             var controller = ChallengeRunController.Instance;
-            var canChange = !busy && (controller == null || !controller.HasRun);
+            var canChange = !busy && !testingLatency && (controller == null || !controller.HasRun);
             Text("Mode");
             var selectedMode = GUILayout.Toolbar(draftOnline ? 1 : 0, new[] { "Offline practice", "Online account" });
             draftOnline = selectedMode == 1;
@@ -775,6 +777,10 @@ namespace Kspsr.KspMod
                 draftUrl = GUILayout.TextField(draftUrl, 256);
                 if (packagedServerUrl != null && !string.Equals(draftUrl, packagedServerUrl, StringComparison.OrdinalIgnoreCase)
                     && GUILayout.Button("Use LAN ZIP server address")) draftUrl = packagedServerUrl;
+                GUI.enabled = canChange;
+                if (GUILayout.Button("Test server latency")) StartCoroutine(TestServerLatency(draftUrl));
+                GUI.enabled = true;
+                if (!string.IsNullOrEmpty(latencyResult)) Text(latencyResult);
                 Text("Account token from the server website");
                 draftToken = GUILayout.PasswordField(draftToken, '*', 128);
                 if (GUILayout.Button("Paste token from clipboard")) draftToken = (GUIUtility.systemCopyBuffer ?? "").Trim();
@@ -789,6 +795,44 @@ namespace Kspsr.KspMod
             if (GUILayout.Button(draftOnline ? "Save and connect" : "Use offline practice")) StartCoroutine(ApplySettings());
             GUI.enabled = true;
             if (controller != null && controller.HasRun) Text("Finish the current run before changing connection settings.");
+        }
+
+        private IEnumerator TestServerLatency(string url)
+        {
+            string origin;
+            var error = OnlineSettings.ValidateUrl(url, out origin);
+            if (error != null) { latencyResult = error; yield break; }
+
+            testingLatency = true;
+            var samples = new double[5];
+            try
+            {
+                using (var probe = new RankedApiClient(origin))
+                {
+                    for (var i = 0; i < samples.Length; i++)
+                    {
+                        latencyResult = $"Testing {origin} ({i + 1}/{samples.Length})…";
+                        ApiReply<Health> health = null;
+                        var timer = System.Diagnostics.Stopwatch.StartNew();
+                        yield return probe.Ready(reply =>
+                        {
+                            timer.Stop();
+                            health = reply;
+                        });
+                        if (health == null || !health.Success || health.Value.apiVersion != "1" || health.Value.status != "ready")
+                        {
+                            latencyResult = $"Test stopped after {i}/{samples.Length} replies from {origin}. " +
+                                (health?.Error ?? "Server readiness could not be confirmed.");
+                            yield break;
+                        }
+                        samples[i] = timer.Elapsed.TotalMilliseconds;
+                        if (i + 1 < samples.Length) yield return new WaitForSecondsRealtime(0.25f);
+                    }
+                }
+                Array.Sort(samples);
+                latencyResult = $"API response from {origin}: {samples[2]:0} ms median ({samples[0]:0}–{samples[4]:0} ms, 5/5 replies).";
+            }
+            finally { testingLatency = false; }
         }
 
         private void ForgetAccount()
