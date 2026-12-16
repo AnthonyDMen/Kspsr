@@ -20,6 +20,7 @@ def main():
     if not re.search(re.escape(version.encode()) + rb"\+[0-9a-f]{40}", dll):
         raise SystemExit("Build KSPSR.dll in Release with the current project version first.")
     entries = {
+        "LICENSE": (ROOT / "LICENSE").read_bytes(),
         "README.txt": (ROOT / "scripts/mod-install.txt").read_bytes(),
         "VERSION.txt": f"{version}\n".encode(),
         "GameData/KSPSR/Plugins/KSPSR.dll": dll,

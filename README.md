@@ -27,3 +27,7 @@ This is a development build. Server checks evaluate submitted observations; they
 Set the release number in `src/Kspsr.KspMod/Kspsr.KspMod.csproj`. Build with `-c Release` against your local KSP assemblies, then run `python3 scripts/package_mod.py`. The release uses the same number in the GitHub tag, the ZIP's `VERSION.txt`, and the in-game panel.
 
 The release workflow publishes the mod ZIP and both launchers. Package the Linux launcher script and its README in `dist/kspsr-launcher-linux.zip`. GitHub Actions tests, builds, and packages the Windows launcher. **Update from GitHub** verifies the GitHub SHA-256 digest before installing the mod ZIP.
+
+## License
+
+KSPSR’s original code and documentation are available under the [MIT License](LICENSE). Kerbal Space Program, its assets, and third-party software retain their own terms.
