@@ -16,7 +16,7 @@ namespace Kspsr.KspMod
                 (value.policyVersion != Version && value.policyVersion != "solo-attempt-v1") ||
                 !DateTimeOffset.TryParse(value.issuedAtUtc, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out issued) ||
                 !DateTimeOffset.TryParse(value.expiresAtUtc, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out expires) ||
-                (value.mode == "match" && value.attemptGeneration > 0
+                ((value.mode == "match" || value.mode == "online") && value.attemptGeneration > 0
                     ? (expires <= issued || (expires - issued).TotalHours > 24.000001)
                     : Math.Abs((expires - issued).TotalHours - 24d) > 0.000001))
                 throw new FormatException("Attempt authorization has invalid identity, policy, credential or lifetime fields.");

@@ -95,6 +95,11 @@ namespace Kspsr.KspMod
         { return Send("POST", "/api/v1/matches/" + Uri.EscapeDataString(id) + "/forfeit", "{}", done, true); }
         public IEnumerator CancelMatchLobby(string id, Action<ApiReply<HeadToHeadMatch>> done)
         { return Send("POST", "/api/v1/matches/" + Uri.EscapeDataString(id) + "/cancel", "{}", done, true); }
+        public IEnumerator ResetSoloAttempt(string attemptId, string version, Action<ApiReply<AttemptIssued>> done)
+        {
+            var request = new MatchAttemptRequest { clientVersion = version, platform = GamePlatform };
+            return Send("POST", "/api/v1/attempts/" + Uri.EscapeDataString(attemptId) + "/reset", WireJson.ToJson(request), done, true);
+        }
         public IEnumerator ResetMatchAttempt(string id, string expectedAttemptId, string version, Action<ApiReply<AttemptIssued>> done)
         { return Send("POST", "/api/v1/matches/" + Uri.EscapeDataString(id) + "/reset", WireJson.ToJson(new MatchResetRequest { expectedAttemptId = expectedAttemptId, clientVersion = version, platform = GamePlatform }), done, true); }
         public IEnumerator ReadyMatch(string id, Action<ApiReply<HeadToHeadMatch>> done)

@@ -182,6 +182,7 @@ namespace Kspsr.KspMod
         public string submittedAt;
         public ServerRunDecision serverDecision;
         public LeaderboardMetrics metrics;
+        public double? rankedRealElapsedSeconds;
     }
     [Serializable] public sealed class Leaderboard
     {

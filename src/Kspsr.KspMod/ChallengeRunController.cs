@@ -34,6 +34,11 @@ namespace Kspsr.KspMod
         private readonly Stopwatch matchRaceTimer = new Stopwatch();
         private double matchRaceOffsetSeconds;
         private AttemptIssued pendingMatchRestart;
+        private AttemptIssued pendingSoloReset;
+        private Stopwatch soloResetTimer;
+        private double soloElapsedOffset;
+        private bool soloResetPending;
+        private string soloStateBeforeReset;
         private bool matchResetPending;
         private RankedApiClient client;
         private SubmissionRetrySession submissionSession;
@@ -289,6 +294,7 @@ namespace Kspsr.KspMod
         {
             if (HasRun) { done("Finish or abandon the current run first."); yield break; }
             matchRun = false;
+            soloElapsedOffset = 0;
             matchRoundEndPending = false;
             if (!OnlineSettings.ValidToken(accountToken) || account == null || string.IsNullOrEmpty(account.userId) || string.IsNullOrEmpty(account.username))
             { done("Connect a pilot account in Settings before starting an online run."); yield break; }
@@ -332,6 +338,7 @@ namespace Kspsr.KspMod
         {
             if (HasRun) return "Finish or abandon the current run first.";
             matchRun = false;
+            soloElapsedOffset = 0;
             matchRoundEndPending = false;
             currentAccountToken = null; currentAccount = null;
             var attempt = new AttemptIssued { runId = Guid.NewGuid().ToString(), parameters = parameters };
@@ -1813,6 +1820,8 @@ namespace Kspsr.KspMod
                         if (response.Value.runId != submitted.runId)
                         { submitted.submission = "API returned a different run identity. Automatic retry stopped; manual retry is available."; yield break; }
                         submitted.serverAccepted = true;
+                        if (!matchRun && response.Value.rankedRealElapsedSeconds.HasValue)
+                            soloElapsedOffset = Math.Max(0, response.Value.rankedRealElapsedSeconds.Value - submitted.metrics.realElapsedSeconds);
                         submitted.serverOfficial = response.Value.official;
                         var decision = response.Value.serverDecision;
                         if (decision == null)
@@ -1941,6 +1950,69 @@ namespace Kspsr.KspMod
             return null;
         }
 
+        private IEnumerator ResetSoloAttempt()
+        {
+            if (busy || matchRun || run == null || !InRunSave || HasCompletion) yield break;
+            if (!run.offline)
+            {
+                if (currentAttempt == null || currentAccount == null) yield break;
+                var installError = OfficialInstallError();
+                if (installError != null) { diskError = installError; yield break; }
+            }
+            if (!soloResetPending) soloStateBeforeReset = run.state;
+            soloResetPending = true;
+            busy = true;
+            InputLockManager.SetControlLock(ControlTypes.All, MatchResetLock);
+            run.state = "resetting";
+            SaveLocal();
+            try
+            {
+                AttemptIssued next;
+                if (run.offline)
+                {
+                    soloElapsedOffset += timer.Elapsed.TotalSeconds;
+                    next = new AttemptIssued { runId = Guid.NewGuid().ToString(), parameters = run.parameters };
+                }
+                else
+                {
+                    ApiReply<AttemptIssued> reply = null;
+                    using (var issuer = new RankedApiClient(run.apiUrl, currentAccountToken))
+                        yield return issuer.ResetSoloAttempt(currentAttempt.attemptId, ClientVersion, value => reply = value);
+                    if (reply == null || !reply.Success)
+                    {
+                        if (reply != null && reply.StatusCode >= 400 && reply.StatusCode < 500 && !reply.TransientFailure)
+                        {
+                            run.state = soloStateBeforeReset;
+                            soloResetPending = false;
+                            InputLockManager.RemoveControlLock(MatchResetLock);
+                            SaveLocal();
+                        }
+                        diskError = reply?.Error ?? "Reset not confirmed. Retry while connected.";
+                        yield break;
+                    }
+                    next = reply.Value;
+                    DateTimeOffset root, issued;
+                    if (!AttemptClientPolicy.SameOnlineAccount(next, currentAccount) || !string.IsNullOrEmpty(next.matchId) ||
+                        !AttemptClientPolicy.SameParameters(run.parameters, next.parameters) || currentAttempt.rulesSha256 != next.rulesSha256 ||
+                        next.attemptId == currentAttempt.attemptId || next.attemptGeneration != currentAttempt.attemptGeneration + 1 ||
+                        !DateTimeOffset.TryParse(next.startAtUtc, out root) || !DateTimeOffset.TryParse(next.issuedAtUtc, out issued) || issued < root)
+                    {
+                        diskError = "Reset response did not match this Solo run. Retry the reset.";
+                        yield break;
+                    }
+                    soloElapsedOffset = Math.Max(RealElapsed(), (issued - root).TotalSeconds);
+                }
+                soloResetTimer = Stopwatch.StartNew();
+                pendingSoloReset = next;
+                run.state = "discarding";
+                SaveLocal();
+                discardAfterScene = true;
+                discardCleanupScheduled = false;
+                HighLogic.LoadScene(GameScenes.MAINMENU);
+            }
+            finally { busy = false; }
+        }
+
         private IEnumerator ResetMatchAttempt()
         {
             if (busy || !matchRun || run == null || currentAttempt == null || currentAccount == null) yield break;
@@ -2033,7 +2105,7 @@ namespace Kspsr.KspMod
 
         private void EndChallenge(bool retain)
         {
-            if (run == null || !InRunSave) return;
+            if (run == null || !InRunSave || soloResetPending) return;
             CancelSubmission("Submission stopped by pilot; result is retained locally.");
             if (Running) Invalidate(retain ? "Run ended and retained as a local Sandbox." : "Run ended by pilot.");
             try
@@ -2097,6 +2169,8 @@ namespace Kspsr.KspMod
                 }
                 UnityEngine.Debug.Log("[KSPSR] Discarded one-off challenge save " + run.saveFolder + ".");
                 var savedMatchApiUrl = run.apiUrl;
+                var wasOffline = run.offline;
+                var savedPilot = run.participantLabel;
                 timer.Reset();
                 targetSetupTimer.Reset();
                 InputLockManager.RemoveControlLock(TargetSetupLock);
@@ -2119,6 +2193,22 @@ namespace Kspsr.KspMod
                     {
                         diskError = "Match reset could not start: " + error;
                         if (ChallengePanel.Instance != null) ChallengePanel.Instance.ShowMessage(diskError);
+                    }
+                }
+                else if (pendingSoloReset != null)
+                {
+                    InputLockManager.RemoveControlLock(MatchResetLock);
+                    var next = pendingSoloReset;
+                    pendingSoloReset = null;
+                    soloResetPending = false;
+                    var resetTimer = soloResetTimer;
+                    soloResetTimer = null;
+                    var error = StartRun(next, savedMatchApiUrl, savedPilot, UtcNow(), resetTimer, wasOffline);
+                    if (error != null)
+                    {
+                        if (!wasOffline) QueueDiscard(next, savedMatchApiUrl);
+                        if (ChallengePanel.Instance != null)
+                            ChallengePanel.Instance.ShowMessage("Solo reset could not start: " + error);
                     }
                 }
                 else if (restartAfterDiscard)
@@ -2155,6 +2245,14 @@ namespace Kspsr.KspMod
                 InputLockManager.RemoveControlLock(TargetSetupLock);
                 timer.Reset();
                 targetSetupTimer.Reset();
+                if (pendingSoloReset != null)
+                {
+                    if (run != null && !run.offline) QueueDiscard(pendingSoloReset, run.apiUrl);
+                    pendingSoloReset = null;
+                    soloResetTimer = null;
+                    soloResetPending = false;
+                    if (run != null) run.state = "invalid";
+                }
                 diskError = "Could not discard the one-off challenge save: " + exception.Message;
                 UnityEngine.Debug.LogError("[KSPSR] " + diskError);
             }
@@ -2232,7 +2330,12 @@ namespace Kspsr.KspMod
                 bottom = Mathf.Max(bottom, Screen.height - RectTransformUtility.WorldToScreenPoint(camera, corner).y);
             return bottom;
         }
-        private double RealElapsed() { return matchRun ? matchRaceOffsetSeconds + matchRaceTimer.Elapsed.TotalSeconds : Running ? timer.Elapsed.TotalSeconds : run.metrics.realElapsedSeconds; }
+        private double RealElapsed()
+        {
+            if (matchRun) return matchRaceOffsetSeconds + matchRaceTimer.Elapsed.TotalSeconds;
+            if (pendingSoloReset != null && soloResetTimer != null) return soloElapsedOffset + soloResetTimer.Elapsed.TotalSeconds;
+            return soloElapsedOffset + (Running || preparingTarget || soloResetPending ? timer.Elapsed.TotalSeconds : run.metrics.realElapsedSeconds);
+        }
         private string GameClockLabel()
         {
             if (run == null) return "GAME  —";
@@ -2326,7 +2429,15 @@ namespace Kspsr.KspMod
             if (!run.retained)
             {
                 GUI.enabled = true; // End/restart cancels request or backoff; retry itself stays serialized above.
-                if (!matchRun && GUILayout.Button(run.offline ? (finished ? "Practice same seed again" : "Restart same seed (discard this attempt)") : "New official attempt (random seed)"))
+                if (!matchRun && !finished && (Running || soloResetPending || run.state == "invalid"))
+                {
+                    Text("Reset keeps the seed and real-time clock. A fresh save resets game time.");
+                    GUI.enabled = !busy && !discardAfterScene;
+                    if (GUILayout.Button(soloResetPending ? "Retry Solo reset" : "Reset current attempt")) StartCoroutine(ResetSoloAttempt());
+                }
+                GUI.enabled = !soloResetPending;
+                if (!matchRun && (!run.offline || finished) &&
+                    GUILayout.Button(run.offline ? "Practice same seed again" : "New official attempt (random seed)"))
                 { var restartError = RestartSoloRun(); if (restartError != null) diskError = restartError; }
                 if (matchRun && (Running || matchResetPending || run.state == "invalid"))
                 {
@@ -2384,6 +2495,7 @@ namespace Kspsr.KspMod
             SetEditorLock(false);
             ReleaseDockTargetProtection();
             InputLockManager.RemoveControlLock(TargetSetupLock);
+            InputLockManager.RemoveControlLock(MatchResetLock);
             if (preparingTarget) { timer.Reset(); targetSetupTimer.Reset(); }
             GameEvents.onFlightReady.Remove(OnSetupFlightReady);
             GameEvents.onLevelWasLoadedGUIReady.Remove(OnSetupSceneReady);

@@ -439,7 +439,7 @@ namespace Kspsr.KspMod
                     if (run.metrics != null)
                     {
                         var metrics = run.metrics;
-                        Text("Real " + DisplayTime.Format(metrics.realElapsedSeconds) + " | Game " + DisplayTime.Format(metrics.inGameElapsedSeconds) + " | Seed " + metrics.seed);
+                        Text("Real " + DisplayTime.Format(run.rankedRealElapsedSeconds ?? metrics.realElapsedSeconds) + " | Game " + DisplayTime.Format(metrics.inGameElapsedSeconds) + " | Seed " + metrics.seed);
                         if (metrics.setup != null) Text("Target: " + metrics.setup.targetTemplateName);
                         var cap = metrics.setup == null ? metrics.deltaVLimitMps : metrics.setup.deltaVLimitMps;
                         var budget = metrics.setup == null ? metrics.budgetLimitFunds : metrics.setup.budgetLimitFunds;
