@@ -1,12 +1,16 @@
 KSPSR Launcher — Linux test build
 
-Requires Python 3 with Tk (on Fedora: python3 and python3-tkinter) and your own installed KSP 1.12.5. The game is not included.
+Uses Python 3 and its Tkinter window library. If the launcher opens, you already
+have what you need. If Python reports that tkinter or _tkinter is missing, install
+python3-tkinter on Fedora or python3-tk on Debian or Ubuntu.
+You need your own installed KSP 1.12.5.
 
-1. Download the KSPSR mod ZIP from your server's website.
-2. Extract this launcher ZIP, then open a terminal in the extracted folder and run:
+1. Extract this launcher ZIP, then open a terminal in the extracted folder and run:
    python3 kspsr_launcher.py
-3. Select your existing KSP installation, choose a new KSPSR instance folder, and select Create instance. This copies the stock game and installed stock expansions; it does not copy your saved games or other GameData mods.
-4. For a LAN server, select the ZIP from its Get the mod page and choose Install LAN ZIP. This installs the certificate pin for that server. For a public server, use Update from GitHub or install the standard mod ZIP. Then select Launch KSPSR.
-5. For online play, configure your server URL and pilot token in the in-game KSPSR Settings.
+2. Select the KSP installation folder containing KSP.x86_64. Choose a new KSPSR instance folder and select Create instance, or select a KSPSR instance you already made.
+3. With KSP closed, use Update from GitHub. If you have the standard mod ZIP, select it under KSPSR mod ZIP and use Install / update mod. Then select Launch KSPSR.
+4. For online play, enter the server URL and pilot token from your Pilot account page in KSPSR Settings.
+
+For a LAN playtest, download the LAN ZIP from the test server and use Install LAN ZIP. This installs the certificate pin for that server.
 
 The KSPSR instance and its saves are separate from your original installation. Updating the mod preserves its in-game settings and account token. Close the KSPSR game before updating. This test launcher does not download KSP or automatically install third-party mods. If a later KSPSR release requires other dependencies, they need an explicit supported package format before the launcher can manage them.

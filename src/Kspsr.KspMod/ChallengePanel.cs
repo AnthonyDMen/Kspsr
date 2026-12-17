@@ -778,13 +778,21 @@ namespace Kspsr.KspMod
                 if (packagedServerUrl != null && !string.Equals(draftUrl, packagedServerUrl, StringComparison.OrdinalIgnoreCase)
                     && GUILayout.Button("Use LAN ZIP server address")) draftUrl = packagedServerUrl;
                 GUI.enabled = canChange;
+                GUILayout.BeginHorizontal();
+                if (GUILayout.Button("Paste server URL"))
+                {
+                    var copiedUrl = (GUIUtility.systemCopyBuffer ?? "").Trim();
+                    if (copiedUrl.Length > 0) draftUrl = copiedUrl;
+                    latencyResult = "";
+                }
                 if (GUILayout.Button("Test server latency")) StartCoroutine(TestServerLatency(draftUrl));
+                GUILayout.EndHorizontal();
                 GUI.enabled = true;
                 if (!string.IsNullOrEmpty(latencyResult)) Text(latencyResult);
                 Text("Account token from the server website");
                 draftToken = GUILayout.PasswordField(draftToken, '*', 128);
                 if (GUILayout.Button("Paste token from clipboard")) draftToken = (GUIUtility.systemCopyBuffer ?? "").Trim();
-                Text("Copy the server URL and client token from your pilot page. LAN servers may require the server’s mod ZIP.");
+                Text("Get the server URL and client token from your Pilot account page.");
                 Text("One account is connected at a time. Connecting a different account replaces this installation's saved token.");
                 GUI.enabled = canChange && !string.IsNullOrEmpty(token);
                 if (GUILayout.Button("Disconnect and forget this account")) ForgetAccount();
