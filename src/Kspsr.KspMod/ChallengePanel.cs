@@ -105,6 +105,18 @@ namespace Kspsr.KspMod
                 connection = "Offline practice"; message = "Online settings could not be loaded. " + AttemptClientPolicy.SafeError(exception.Message);
                 LoadOfflineCatalog();
             }
+            StartCoroutine(ReportPresence());
+        }
+
+        private IEnumerator ReportPresence()
+        {
+            while (true)
+            {
+                yield return new WaitForSecondsRealtime(30f);
+                var current = client;
+                if (onlineMode && !busy && current != null && connectedAccount != null)
+                    yield return current.AccountMe(_ => { });
+            }
         }
 
         private IEnumerator Refresh()
