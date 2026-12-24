@@ -4,7 +4,7 @@
     <TargetFramework>net472</TargetFramework>
     <LangVersion>7.3</LangVersion>
     <AssemblyName>KSPSR</AssemblyName>
-    <Version>0.1.23</Version>
+    <Version>0.1.26</Version>
     <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
     <RootNamespace>Kspsr.KspMod</RootNamespace>
     <ImplicitUsings>disable</ImplicitUsings>
@@ -22,6 +22,7 @@
     <Reference Include="UnityEngine.CoreModule"><HintPath>$(KspManagedPath)/UnityEngine.CoreModule.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="UnityEngine.PhysicsModule"><HintPath>$(KspManagedPath)/UnityEngine.PhysicsModule.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="UnityEngine.IMGUIModule"><HintPath>$(KspManagedPath)/UnityEngine.IMGUIModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.TextRenderingModule"><HintPath>$(KspManagedPath)/UnityEngine.TextRenderingModule.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="UnityEngine.UIModule"><HintPath>$(KspManagedPath)/UnityEngine.UIModule.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="UnityEngine.UI"><HintPath>$(KspManagedPath)/UnityEngine.UI.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="UnityEngine.UnityWebRequestModule"><HintPath>$(KspManagedPath)/UnityEngine.UnityWebRequestModule.dll</HintPath><Private>false</Private></Reference>

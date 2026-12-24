@@ -18,12 +18,21 @@ namespace Kspsr.KspMod
         private Challenge[] challenges = new Challenge[0];
         private Challenge selected;
         private Leaderboard board;
+        private bool multiplayer, fetchingStandings;
+        private float nextStandings;
+        private MatchStanding[] standings;
+        private string standingsError;
+        private RankedApiClient standingsClient;
+        private bool ShowingStandings => tab == 1 && multiplayer;
+        private RunRecord expandedRun;
         private string connection = "Not connected";
         private string message = "";
         private string leaderboardError = "";
         private string setupError = "";
         private string seedText = "";
         private string participant = "Local pilot";
+        // Display only. Offline practice still uses the editable local label for exports.
+        private string savedPilot = "";
         private string settingsPath;
         private string tokenPath;
         private string packagedServerUrl;
@@ -34,10 +43,13 @@ namespace Kspsr.KspMod
         private bool draftOnline;
         private AccountIdentity connectedAccount;
         private ChallengeParameters parameters;
+        private const string SpaceCenterLock = "KSPSR.TimedChallenges";
+        private bool spaceCenterLocked;
         private bool visible;
         private bool busy;
         private bool catalogLoaded;
-        private Rect window = new Rect(130, 40, 720, 640);
+        private ChallengeSkin theme;
+        private static readonly string[] Tabs = { "Challenges", "Leaderboard", "Head to Head", "Settings" };
         private Vector2 scroll;
         private int tab;
         private HeadToHeadMatch match;
@@ -84,6 +96,7 @@ namespace Kspsr.KspMod
                     apiUrl = new UriBuilder(scheme, host, port).Uri.GetLeftPart(UriPartial.Authority);
                     onlineMode = string.Equals(config.GetValue("mode"), "online", StringComparison.Ordinal);
                     participant = config.GetValue("participantLabel") ?? participant;
+                    if (File.Exists(tokenPath)) savedPilot = config.GetValue("savedPilot") ?? "";
                     preferredChallengeId = config.GetValue("challengeId") ?? "";
                     var versionText = config.GetValue("challengeVersion");
                     if (versionText != null && (!int.TryParse(versionText, out preferredVersion) || preferredVersion < 0)) throw new InvalidOperationException("challengeVersion must be 0 (latest) or a positive version.");
@@ -150,6 +163,13 @@ namespace Kspsr.KspMod
             if (identity == null || !identity.Success || !Guid.TryParse(identity.Value.userId, out accountId) || accountId == Guid.Empty || string.IsNullOrWhiteSpace(identity.Value.username))
             { connection = "Account unavailable"; message = identity == null ? "Account connection was interrupted." : (identity.Error ?? "Server returned an invalid account identity."); busy = false; yield break; }
             connectedAccount = identity.Value;
+            if (savedPilot != connectedAccount.username)
+            {
+                savedPilot = connectedAccount.username;
+                try { SaveConnectionSettings(true, apiUrl); }
+                catch (Exception error) when (error is IOException || error is UnauthorizedAccessException)
+                { message = "Could not remember the pilot for offline practice."; }
+            }
             connection = "Connected";
             ApiReply<ChallengeList> list = null;
             yield return client.Challenges(reply => list = reply);
@@ -230,7 +250,7 @@ namespace Kspsr.KspMod
             try
             {
                 parameters = OfflineCatalog.Parameters(selected.id, seed);
-                message = "Offline practice limits ready.";
+                message = "";
                 if (selected.id == "first-dock") setupError = DockingTargetSetup.CheckAvailability(parameters) ?? "";
             }
             catch (Exception exception)
@@ -240,162 +260,252 @@ namespace Kspsr.KspMod
             }
         }
 
-        public void ShowMessage(string value) { message = value ?? ""; visible = true; }
+        internal bool IsOpen { get { return visible && (ChallengeRunController.Instance == null || !ChallengeRunController.Instance.IsPreparingTarget); } }
+        internal void Open() { visible = true; }
+        public void ShowMessage(string value) { message = value ?? ""; Open(); }
+
+        private void LateUpdate()
+        {
+            if (standingsClient != client || !onlineMode)
+            {
+                standingsClient = client;
+                standings = null;
+                standingsError = null;
+                nextStandings = 0;
+            }
+            if (!IsOpen || !ShowingStandings) nextStandings = 0;
+            else if (onlineMode && client != null && !fetchingStandings && Time.realtimeSinceStartup >= nextStandings)
+                StartCoroutine(LoadStandings(client));
+
+            bool lockCenter = HighLogic.LoadedScene == GameScenes.SPACECENTER && IsOpen;
+            if (spaceCenterLocked == lockCenter) return;
+            if (lockCenter) InputLockManager.SetControlLock(ControlTypes.KSC_ALL, SpaceCenterLock);
+            else InputLockManager.RemoveControlLock(SpaceCenterLock);
+            spaceCenterLocked = lockCenter;
+        }
 
         public void OnGUI()
         {
-            if (HighLogic.LoadedScene != GameScenes.MAINMENU && HighLogic.LoadedScene != GameScenes.SPACECENTER) return;
+            bool title = HighLogic.LoadedScene == GameScenes.MAINMENU;
+            if (!title && HighLogic.LoadedScene != GameScenes.SPACECENTER) return;
             if (ChallengeRunController.Instance != null && ChallengeRunController.Instance.IsPreparingTarget) return;
             var previousSkin = GUI.skin;
             var previousEnabled = GUI.enabled;
+            var previousMatrix = GUI.matrix;
             try
             {
                 GUI.skin = HighLogic.Skin;
-                if (GUI.Button(new Rect(10, 80, 110, 32), "KSPSR")) visible = !visible;
+                if (!visible && (!title || !TimedChallengesMenu.Installed) &&
+                    GUI.Button(new Rect(10, 80, 165, 32), "Timed Challenges")) Open();
                 if (!visible) return;
-                window.width = Mathf.Min(720, Screen.width - 20);
-                window.height = Mathf.Min(640, Screen.height - 20);
-                window.x = Mathf.Clamp(window.x, 10, Mathf.Max(10, Screen.width - window.width - 10));
-                window.y = Mathf.Clamp(window.y, 10, Mathf.Max(10, Screen.height - window.height - 10));
-                window = GUILayout.Window(19327361, window, Draw, "KSPSR Challenges · v" + typeof(ChallengePanel).Assembly.GetName().Version.ToString(3),
-                    GUILayout.Width(window.width), GUILayout.Height(window.height));
+                if (Event.current.type == EventType.KeyDown && Event.current.keyCode == KeyCode.Escape)
+                {
+                    visible = false;
+                    Event.current.Use();
+                    return;
+                }
+
+                if (theme == null) theme = new ChallengeSkin(HighLogic.Skin);
+                GUI.skin = theme.Skin;
+                const float width = 1020, height = 630;
+                float scale = Mathf.Min(Screen.width / 1080f, Screen.height / 680f,
+                    Mathf.Max(GameSettings.UI_SCALE, Screen.height / 1000f));
+                GUI.matrix = Matrix4x4.TRS(new Vector3((Screen.width - width * scale) / 2,
+                    (Screen.height - height * scale) / 2, 0), Quaternion.identity, new Vector3(scale, scale, 1));
+                GUILayout.BeginArea(new Rect(0, 0, width, height), theme.Frame);
+                Draw(title);
+                GUILayout.EndArea();
             }
-            finally { GUI.skin = previousSkin; GUI.enabled = previousEnabled; }
+            finally { GUI.matrix = previousMatrix; GUI.skin = previousSkin; GUI.enabled = previousEnabled; }
         }
 
-        private static void Text(string value) { GUILayout.Label(value ?? "", new GUIStyle(GUI.skin.label) { richText = false, wordWrap = true }); }
+        private static void Text(string value) { GUILayout.Label(value ?? ""); }
 
-        private void Draw(int id)
+        private void Draw(bool title)
         {
             GUILayout.BeginHorizontal();
-            Text(connection + (busy ? " — loading…" : ""));
-            GUI.enabled = !busy && (!onlineMode || client != null);
-            if (GUILayout.Button("Refresh", GUILayout.Width(100))) StartCoroutine(Refresh());
-            GUI.enabled = true;
+            GUILayout.Label("Timed Challenges", theme.Title, GUILayout.Height(52));
+            GUILayout.FlexibleSpace();
+            GUILayout.BeginVertical(GUILayout.Width(470));
+            string pilot = connectedAccount?.username ?? (savedPilot.Length > 0 ? savedPilot : participant);
+            GUILayout.Label("Pilot: " + (string.IsNullOrWhiteSpace(pilot) ? "Local pilot" : pilot), theme.Pilot, GUILayout.ExpandWidth(true));
+            GUILayout.Label(busy ? "Loading…" : connection, theme.Status, GUILayout.ExpandWidth(true));
+            GUILayout.EndVertical();
             GUILayout.EndHorizontal();
-            if (onlineMode) Text(apiUrl);
-            if (challenges.Length == 0) Text(catalogLoaded ? "The API returned an empty challenge catalog." : busy ? "Loading challenges…" : "Challenge list unavailable. See the error below and use Refresh to retry.");
-            else if (tab != 2 && challenges.Length == 1) Text("Challenge: " + challenges[0].displayName);
-            else if (tab != 2)
+            GUILayout.Space(8);
+            var nextTab = GUILayout.Toolbar(tab, Tabs, theme.Tab);
+            if (nextTab != tab)
             {
+                GUI.FocusControl(null);
+                tab = nextTab;
+                scroll = Vector2.zero;
+            }
+            GUILayout.Space(12);
+            GUILayout.BeginHorizontal(GUILayout.Height(398));
+            if (tab < 2)
+            {
+                GUILayout.BeginVertical(theme.Sidebar, GUILayout.Width(242), GUILayout.Height(398));
                 GUI.enabled = !busy;
-                GUILayout.BeginHorizontal();
+                if (tab == 1)
+                {
+                    if (GUILayout.Toggle(multiplayer, "Multiplayer", theme.Choice, GUILayout.Height(46)) && !multiplayer)
+                    {
+                        multiplayer = true;
+                        scroll = Vector2.zero;
+                    }
+                    GUILayout.Space(10);
+                    Text("Solo challenges");
+                }
                 foreach (var challenge in challenges)
                 {
-                    var chosen = selected != null && challenge.id == selected.id && challenge.version == selected.version;
-                    if (GUILayout.Button((chosen ? "> " : "") + challenge.displayName,
-                        new GUIStyle(GUI.skin.button) { richText = false }, GUILayout.Height(28))) StartCoroutine(Select(challenge));
+                    bool chosen = !ShowingStandings && selected != null && challenge.id == selected.id && challenge.version == selected.version;
+                    if (GUILayout.Toggle(chosen, challenge.displayName, theme.Choice, GUILayout.Height(46)) && !chosen)
+                    {
+                        multiplayer = false;
+                        StartCoroutine(Select(challenge));
+                    }
                 }
-                GUILayout.EndHorizontal();
                 GUI.enabled = true;
+                if (challenges.Length == 0)
+                    Text(busy ? "Loading challenges…" : catalogLoaded ? "No challenges available." : "Challenge list unavailable.");
+                GUILayout.EndVertical();
+                GUILayout.Space(18);
             }
-            GUILayout.BeginHorizontal();
-            GUI.enabled = !busy;
-            GUILayout.Label(onlineMode ? "Connected pilot" : "Practice pilot", GUILayout.Width(175));
-            var editedParticipant = onlineMode ? (connectedAccount == null ? "Not connected" : connectedAccount.username) : GUILayout.TextField(participant, 48);
-            if (!onlineMode && editedParticipant != participant)
-            {
-                participant = editedParticipant;
-                SaveParticipant();
-            }
-            GUILayout.EndHorizontal();
-            GUI.enabled = true;
-            var nextTab = GUILayout.Toolbar(tab, new[] { "Challenge", "Leaderboard", "Head to Head", "Settings" }, GUILayout.Height(32));
-            if (nextTab != tab) { tab = nextTab; scroll = Vector2.zero; }
-            scroll = GUILayout.BeginScrollView(scroll, false, true, GUI.skin.horizontalScrollbar, GUI.skin.verticalScrollbar,
-                GUILayout.Height(Mathf.Max(80, window.height - 245)));
+            scroll = GUILayout.BeginScrollView(scroll, GUILayout.Height(398));
             if (message.Length > 0) Text(message);
             if (tab == 3) DrawSettings();
+            else if (ShowingStandings) DrawStandings();
             else if (tab == 2) DrawHeadToHead();
-            else if (selected != null)
+            else
             {
-                Text(selected.displayName);
-                if (tab == 0) DrawChallenge();
-                else DrawLeaderboard();
+                if (tab == 0) DrawMode();
+                if (selected != null)
+                {
+                    GUILayout.Space(6);
+                    GUILayout.Label(selected.displayName, theme.Heading);
+                    if (tab == 0) DrawChallenge();
+                    else DrawLeaderboard();
+                }
             }
-            else if (challenges.Length > 0) Text("Choose a challenge to view its details and submissions.");
             GUILayout.EndScrollView();
-            if (GUILayout.Button("Close")) visible = false;
-            GUI.DragWindow(new Rect(0, 0, window.width, 25));
+            GUILayout.EndHorizontal();
+            GUILayout.FlexibleSpace();
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button(title ? "Back to Main Menu" : "Close", GUILayout.Width(200), GUILayout.Height(44)))
+                visible = false;
+            GUI.enabled = !busy && (!onlineMode || client != null);
+            if (ShowingStandings) GUI.enabled = onlineMode && client != null && !fetchingStandings;
+            if (GUILayout.Button("Refresh", GUILayout.Width(115), GUILayout.Height(44)))
+            {
+                if (ShowingStandings) nextStandings = 0;
+                else StartCoroutine(Refresh());
+            }
+            GUI.enabled = true;
+            GUILayout.Space(12);
+            GUILayout.Label("KSPSR v" + typeof(ChallengePanel).Assembly.GetName().Version.ToString(3), GUILayout.Height(44));
+            GUILayout.FlexibleSpace();
+            if (tab == 0 && selected != null) DrawStart();
+            if (tab == 3)
+            {
+                GUI.enabled = CanChangeSettings;
+                if (GUILayout.Button(draftOnline ? "Save and Connect" : "Use Offline Practice", theme.Primary,
+                    GUILayout.Width(305), GUILayout.Height(44))) StartCoroutine(ApplySettings());
+                GUI.enabled = true;
+            }
+            GUILayout.EndHorizontal();
+        }
+
+        private void DrawMode()
+        {
+            GUI.enabled = CanChangeSettings;
+            var runType = GUILayout.Toolbar(onlineMode ? 1 : 0, new[] { "Offline Practice", "Official Run" });
+            GUI.enabled = true;
+            if ((runType == 1) == onlineMode) return;
+            draftOnline = runType == 1;
+            if (draftOnline && !OnlineSettings.ValidToken(draftToken))
+            {
+                tab = 3;
+                scroll = Vector2.zero;
+                message = "Connect your pilot account to start an official run.";
+            }
+            else StartCoroutine(ApplySettings());
         }
 
         private void DrawChallenge()
         {
-            var modeController = ChallengeRunController.Instance;
-            Text("Run type");
-            GUI.enabled = !busy && (modeController == null || !modeController.HasRun);
-            var runType = GUILayout.Toolbar(onlineMode ? 1 : 0, new[] { "Practice (offline)", "Live (account)" });
-            GUI.enabled = true;
-            if ((runType == 1) != onlineMode && !busy && (modeController == null || !modeController.HasRun))
+            var presentation = selected.rules?.presentation;
+            if (presentation?.steps == null)
             {
-                draftOnline = runType == 1;
-                if (draftOnline && !OnlineSettings.ValidToken(draftToken))
-                {
-                    tab = 3;
-                    scroll = Vector2.zero;
-                    message = "To play a live run, create/sign in to a pilot account on the website, then paste its token in Settings.";
-                }
-                else StartCoroutine(ApplySettings());
-            }
-            if (onlineMode) Text(connectedAccount == null ? "Live run: connect your account in Settings." : "Live run: " + connectedAccount.username + " · server checkpoints enabled");
-            else Text("Practice: plays locally without a server submission.");
-            var presentation = selected.rules == null ? null : selected.rules.presentation;
-            if (presentation == null || presentation.steps == null)
-            {
-                Text("The shared challenge brief is unavailable. Refresh the catalog before starting.");
+                Text("The challenge brief is unavailable. Refresh the catalog before starting.");
                 return;
             }
             Text(presentation.objective);
             Text(presentation.limits);
-            if (GUILayout.Toggle(showChallengeDetails, "Show challenge details") != showChallengeDetails) showChallengeDetails = !showChallengeDetails;
+            GUILayout.Space(5);
+            showChallengeDetails = GUILayout.Toggle(showChallengeDetails, "Challenge Details", GUILayout.Width(220));
             if (showChallengeDetails)
             {
                 foreach (var step in presentation.steps) Text("• " + step);
                 Text(presentation.timing);
             }
-            bool docking = selected.id == "first-dock";
-            if (selected.id != "mun-flag" && !docking) { Text("Starting this challenge is not supported by this development build."); return; }
-            if (onlineMode) Text("The server draws a random seed when you start. Your seed and limits appear in the VAB.");
-            else DrawPracticeSeed(docking);
-            Text("Fresh VAB · base-game parts · no prebuilt craft or reverts.");
-            if (showChallengeDetails) Text("Launch requires a valid craft within budget and delta-v limits. Live runs require a server connection.");
+            if (!SupportedChallenge) { Text("This build cannot start this challenge."); return; }
+            if (onlineMode) Text("The server draws a seed when you start. Your budget and delta-v limits appear in the VAB.");
+            else DrawPracticeSeed(selected.id == "first-dock");
             var controller = ChallengeRunController.Instance;
-            GUI.enabled = !busy && controller != null && !controller.HasRun &&
+            if (controller == null) Text("Challenge controller is not ready.");
+            else if (controller.HasRun) Text("Finish or abandon the current run before starting another.");
+        }
+
+        private bool SupportedChallenge { get { return selected.id == "mun-flag" || selected.id == "first-dock"; } }
+
+        private void DrawStart()
+        {
+            var controller = ChallengeRunController.Instance;
+            GUI.enabled = !busy && controller != null && !controller.HasRun && SupportedChallenge &&
+                selected.rules?.presentation?.steps != null &&
                 (onlineMode ? connectedAccount != null : parameters != null && setupError.Length == 0);
-            if (GUILayout.Button(onlineMode ? "Start official run" : "Start practice run"))
+            if (GUILayout.Button(onlineMode ? "Start Official Run" : "Start Practice Run", theme.Primary,
+                GUILayout.Width(305), GUILayout.Height(44)))
             {
                 if (onlineMode) StartCoroutine(StartAuthorized(controller));
                 else
                 {
                     SaveParticipant();
                     var error = controller.StartOffline(parameters, participant);
-                    message = error ?? "Starting offline practice…";
+                    message = error ?? "";
                     if (error == null) visible = false;
                 }
             }
             GUI.enabled = true;
-            if (controller == null) Text("Challenge controller is not ready.");
-            else if (controller.HasRun) Text("Finish or abandon the current run before starting another.");
         }
 
         private void DrawPracticeSeed(bool docking)
         {
             GUI.enabled = !busy;
-            Text("Seed (blank draws a new seed)");
+            GUILayout.Space(8);
+            Text("Practice Seed  ·  Leave blank for a random seed");
+            GUILayout.BeginHorizontal();
             var editedSeed = GUILayout.TextField(seedText, 10);
             if (editedSeed != seedText)
             {
                 seedText = editedSeed;
                 parameters = null;
                 setupError = "";
-                message = "Preview the limits for this seed before starting.";
+                message = "";
             }
-            if (GUILayout.Button("Preview practice limits")) LoadPracticeParameters();
+            if (GUILayout.Button("Preview Practice Limits", GUILayout.Width(255))) LoadPracticeParameters();
+            GUILayout.EndHorizontal();
             GUI.enabled = true;
             if (parameters != null)
             {
-                Text("Seed " + parameters.seed + " | Maximum Kerbin sea-level total delta-v " + parameters.deltaVLimitMps + " m/s");
-                Text("Budget " + parameters.budgetTier + ": " + parameters.budgetLimitFunds + " Funds");
+                GUILayout.Space(8);
+                GUILayout.BeginHorizontal(GUI.skin.box);
+                Text("Seed  " + parameters.seed);
+                GUILayout.FlexibleSpace();
+                Text("Budget  " + parameters.budgetLimitFunds.ToString("N0") + " Funds (" + parameters.budgetTier + ")");
+                GUILayout.FlexibleSpace();
+                Text("Sea-level Δv  " + parameters.deltaVLimitMps.ToString("N0") + " m/s");
+                GUILayout.EndHorizontal();
                 if (docking)
                 {
                     Text("Target: " + parameters.targetTemplateName + " | " + DockingTargetSetup.OrbitSummary(parameters));
@@ -414,7 +524,7 @@ namespace Kspsr.KspMod
             {
                 yield return controller.StartAuthorized(selected.id, selected.version, apiUrl, token, connectedAccount, error =>
                 {
-                    message = error ?? "Starting isolated challenge save…";
+                    message = error ?? "";
                     if (error == null) visible = false;
                 });
             }
@@ -436,10 +546,73 @@ namespace Kspsr.KspMod
             catch (Exception exception) { message = "Pilot label could not be saved locally: " + exception.Message; }
         }
 
+        private void DrawConnect(string prompt)
+        {
+            Text(prompt);
+            if (GUILayout.Button("Account Settings", GUILayout.Width(210)))
+            {
+                draftOnline = true;
+                tab = 3;
+                scroll = Vector2.zero;
+            }
+        }
+
+        private IEnumerator LoadStandings(RankedApiClient source)
+        {
+            fetchingStandings = true;
+            try
+            {
+                ApiReply<MatchLeaderboard> reply = null;
+                yield return source.Standings(value => reply = value);
+                if (source != client || !onlineMode) yield break;
+                nextStandings = Time.realtimeSinceStartup + 30;
+                var data = reply?.Value;
+                if (reply == null || !reply.Success || data?.items == null ||
+                    data.ordering != "winsDescendingLossesAscending" ||
+                    Array.Exists(data.items, row => string.IsNullOrWhiteSpace(row?.account?.username)))
+                {
+                    standingsError = reply?.Error ?? "Could not read multiplayer standings.";
+                    yield break;
+                }
+                standings = data.items;
+                standingsError = null;
+            }
+            finally { fetchingStandings = false; }
+        }
+
+        private void DrawStandings()
+        {
+            GUILayout.Label("Multiplayer Leaderboard", theme.Heading);
+            if (!onlineMode) { DrawConnect("Connect to view head-to-head standings."); return; }
+            Text("Head to Head  ·  Most wins, then fewest losses  ·  Updates every 30s");
+            if (standingsError != null)
+                Text(standingsError + (standings != null ? " Showing the last update." : " Use Refresh to retry."));
+            else if (fetchingStandings || standings == null) Text("Updating standings…");
+            if (standings == null) return;
+            if (standings.Length == 0) { Text("No ranked matches recorded yet."); return; }
+            StandingRow("#", "Pilot", "Wins", "Losses", "W/L", "Matches");
+            int position = 0;
+            foreach (var row in standings)
+                StandingRow((++position).ToString(), row.account.username, row.wins.ToString(),
+                    row.losses.ToString(), row.wins + ":" + row.losses, row.totalMatches.ToString());
+        }
+
+        private static void StandingRow(string rank, string pilot, string wins, string losses, string ratio, string total)
+        {
+            GUILayout.BeginHorizontal(GUI.skin.box);
+            GUILayout.Label(rank, GUILayout.Width(40));
+            GUILayout.Label(pilot, GUILayout.ExpandWidth(true));
+            GUILayout.Label(wins, GUILayout.Width(65));
+            GUILayout.Label(losses, GUILayout.Width(70));
+            GUILayout.Label(ratio, GUILayout.Width(85));
+            GUILayout.Label(total, GUILayout.Width(86));
+            GUILayout.EndHorizontal();
+        }
+
         private void DrawLeaderboard()
         {
-            if (!onlineMode) { Text("Offline practice has no server leaderboard. Connect an account in Settings to view online runs."); return; }
-            Text("Completed " + selected.displayName + " runs (newest first; server-check status shown)");
+            if (!onlineMode) { DrawConnect("Connect your pilot account to view online runs."); return; }
+            Text("Completed runs · Newest first");
             if (leaderboardError.Length > 0) Text(leaderboardError + " Use Refresh to retry.");
             else if (board == null) Text(busy ? "Loading submissions…" : "Submissions are unavailable. Use Refresh to retry.");
             else
@@ -448,12 +621,23 @@ namespace Kspsr.KspMod
                 else if (board.items == null || board.items.Length == 0) Text("No completed runs submitted yet. A run appears after completing this challenge and submitting its report.");
                 else foreach (var run in board.items)
                 {
+                    GUILayout.Space(5);
                     GUILayout.BeginVertical(GUI.skin.box);
+                    GUILayout.BeginHorizontal();
                     Text(run.participantLabel + " — " + (run.official && run.serverDecision != null && run.serverDecision.status == "checked" ? "Official · server-checked" : run.serverDecision != null ? "Checks: " + run.serverDecision.status : run.status));
+                    GUILayout.FlexibleSpace();
+                    if (GUILayout.Button(expandedRun == run ? "Hide" : "Details", GUILayout.Width(96)))
+                        expandedRun = expandedRun == run ? null : run;
+                    GUILayout.EndHorizontal();
                     if (run.metrics != null)
                     {
                         var metrics = run.metrics;
                         Text("Real " + DisplayTime.Format(run.rankedRealElapsedSeconds ?? metrics.realElapsedSeconds) + " | Game " + DisplayTime.Format(metrics.inGameElapsedSeconds) + " | Seed " + metrics.seed);
+                    }
+                    else Text("Run measurements were not reported.");
+                    if (expandedRun == run && run.metrics != null)
+                    {
+                        var metrics = run.metrics;
                         if (metrics.setup != null) Text("Target: " + metrics.setup.targetTemplateName);
                         var cap = metrics.setup == null ? metrics.deltaVLimitMps : metrics.setup.deltaVLimitMps;
                         var budget = metrics.setup == null ? metrics.budgetLimitFunds : metrics.setup.budgetLimitFunds;
@@ -464,8 +648,7 @@ namespace Kspsr.KspMod
                                 ? "Docked at Kerbin | Player port " + metrics.completion.playerPortFlightId + " | Target port " + metrics.completion.targetPortFlightId
                                 : "Flag " + metrics.completion.flagName + " | Kerbal " + metrics.completion.kerbalName);
                     }
-                    else Text("Run measurements were not reported.");
-                    Text("Submitted " + run.submittedAt);
+                    if (expandedRun == run) Text("Submitted " + run.submittedAt);
                     GUILayout.EndVertical();
                 }
             }
@@ -473,40 +656,52 @@ namespace Kspsr.KspMod
 
         private void DrawHeadToHead()
         {
-            Text("Head to Head");
+            GUILayout.Label("Head to Head", theme.Heading);
             if (!onlineMode || connectedAccount == null || client == null)
-            { Text("Connect your account in Settings to create or join a match."); return; }
+            { DrawConnect("Connect your pilot account to create or join a match."); return; }
             Text("Both pilots race the same seed. First server-checked finish wins.");
             if (matchNotice.Length > 0) Text(matchNotice);
             var controller = ChallengeRunController.Instance;
             if (match == null)
             {
                 GUI.enabled = !busy && !matchStarting && controller != null && !controller.HasRun;
+                GUILayout.Space(12);
+                GUILayout.BeginHorizontal();
+                GUILayout.BeginVertical(theme.Sidebar, GUILayout.Width(460));
                 Text("Choose a challenge to host");
                 Challenge hostChallenge = Array.Find(challenges, item => item.id == matchChallengeId) ?? selected;
                 foreach (var challenge in challenges)
                 {
                     bool chosen = hostChallenge != null && hostChallenge.id == challenge.id && hostChallenge.version == challenge.version;
-                    if (GUILayout.Button((chosen ? "> " : "") + challenge.displayName))
+                    if (GUILayout.Toggle(chosen, challenge.displayName, theme.Choice) && !chosen)
                     {
                         hostChallenge = challenge;
                         matchChallengeId = challenge.id;
                     }
                 }
-                Text("The server draws one random seed for both pilots.");
+                GUILayout.FlexibleSpace();
                 GUI.enabled = GUI.enabled && hostChallenge != null;
-                if (GUILayout.Button("Create match")) StartCoroutine(CreateMatch(hostChallenge));
+                if (GUILayout.Button("Create match", theme.Primary)) StartCoroutine(CreateMatch(hostChallenge));
+                GUILayout.EndVertical();
+                GUILayout.Space(14);
+                GUILayout.BeginVertical(theme.Sidebar, GUILayout.Width(460));
                 GUI.enabled = !busy && !matchStarting && controller != null && !controller.HasRun;
                 Text("Match code");
                 matchCode = GUILayout.TextField(matchCode, 64);
                 if (GUILayout.Button("Paste match code")) matchCode = (GUIUtility.systemCopyBuffer ?? "").Trim();
-                if (GUILayout.Button("Join match")) StartCoroutine(JoinMatch());
+                GUILayout.FlexibleSpace();
+                if (GUILayout.Button("Join match", theme.Primary)) StartCoroutine(JoinMatch());
+                GUILayout.EndVertical();
+                GUILayout.EndHorizontal();
                 GUI.enabled = true;
                 return;
             }
             GUILayout.BeginVertical(GUI.skin.box);
+            GUILayout.BeginHorizontal();
             Text("Match code: " + (string.IsNullOrEmpty(match.joinCode) ? match.matchId : match.joinCode));
-            if (GUILayout.Button("Copy match code")) GUIUtility.systemCopyBuffer = string.IsNullOrEmpty(match.joinCode) ? match.matchId : match.joinCode;
+            GUILayout.FlexibleSpace();
+            if (GUILayout.Button("Copy match code", GUILayout.Width(200))) GUIUtility.systemCopyBuffer = string.IsNullOrEmpty(match.joinCode) ? match.matchId : match.joinCode;
+            GUILayout.EndHorizontal();
             var matchChallenge = Array.Find(challenges, item => item.id == match.challengeId && item.version == match.challengeVersion);
             Text("Challenge: " + (matchChallenge?.displayName ?? match.challengeId) + " | Seed " + match.seed);
             Text("Ties: game time, Δv, then cost.");
@@ -522,8 +717,9 @@ namespace Kspsr.KspMod
                         Text("Game " + DisplayTime.Format(player.inGameElapsedSeconds.Value) + " | Δv " + player.launchDeltaVMps.Value.ToString("F1") + " m/s | " + player.craftCostFunds.Value.ToString("F1") + " Funds");
                 }
             if (!string.IsNullOrEmpty(match.outcome)) Text("Result: " + match.outcome);
+            GUILayout.BeginHorizontal();
             GUI.enabled = !busy && !matchStarting && (match.status == "ready" || match.status == "waiting");
-            if (GUILayout.Button("Ready")) StartCoroutine(ReadyMatch());
+            if (GUILayout.Button("Ready", theme.Primary)) StartCoroutine(ReadyMatch());
             GUI.enabled = !busy && !matchStarting;
             if (GUILayout.Button("Refresh match")) StartCoroutine(RefreshMatch());
             var ended = match.status == "completed" || match.status == "incomplete" || match.status == "unverified";
@@ -533,7 +729,8 @@ namespace Kspsr.KspMod
             if (match != null && ended &&
                 controller != null && !controller.HasRun && GUILayout.Button("Create or join rematch")) StartCoroutine(Rematch());
             GUI.enabled = true;
-            Text("When both pilots are ready, the server starts a short countdown and the challenge opens automatically.");
+            GUILayout.EndHorizontal();
+            if (!ended) Text("When both pilots are ready, the server starts a short countdown and the challenge opens automatically.");
             GUILayout.EndVertical();
         }
 
@@ -776,11 +973,14 @@ namespace Kspsr.KspMod
             finally { matchStarting = false; matchWatching = false; }
         }
 
+        private bool CanChangeSettings => !busy && !testingLatency &&
+            (ChallengeRunController.Instance == null || !ChallengeRunController.Instance.HasRun);
+
         private void DrawSettings()
         {
             var controller = ChallengeRunController.Instance;
-            var canChange = !busy && !testingLatency && (controller == null || !controller.HasRun);
-            Text("Mode");
+            var canChange = CanChangeSettings;
+            GUILayout.Label("Connection", theme.Heading);
             var selectedMode = GUILayout.Toolbar(draftOnline ? 1 : 0, new[] { "Offline practice", "Online account" });
             draftOnline = selectedMode == 1;
             if (draftOnline)
@@ -804,16 +1004,22 @@ namespace Kspsr.KspMod
                 Text("Account token from the server website");
                 draftToken = GUILayout.PasswordField(draftToken, '*', 128);
                 if (GUILayout.Button("Paste token from clipboard")) draftToken = (GUIUtility.systemCopyBuffer ?? "").Trim();
-                Text("Get the server URL and client token from your Pilot account page.");
-                Text("One account is connected at a time. Connecting a different account replaces this installation's saved token.");
+                Text("Connecting another pilot replaces this installation's saved token.");
                 GUI.enabled = canChange && !string.IsNullOrEmpty(token);
                 if (GUILayout.Button("Disconnect and forget this account")) ForgetAccount();
                 GUI.enabled = true;
             }
-            else Text("Play both challenges without connecting. Offline runs cannot be authenticated or submitted to an online leaderboard.");
-            GUI.enabled = canChange;
-            if (GUILayout.Button(draftOnline ? "Save and connect" : "Use offline practice")) StartCoroutine(ApplySettings());
-            GUI.enabled = true;
+            else
+            {
+                Text("Practice locally without submitting runs to the leaderboard.");
+                Text("Local pilot name");
+                var edited = GUILayout.TextField(participant, 48);
+                if (edited != participant)
+                {
+                    participant = edited;
+                    SaveParticipant();
+                }
+            }
             if (controller != null && controller.HasRun) Text("Finish the current run before changing connection settings.");
         }
 
@@ -863,6 +1069,7 @@ namespace Kspsr.KspMod
             }
             catch (Exception) { message = "Could not remove the saved account token."; return; }
             token = draftToken = "";
+            savedPilot = "";
             onlineMode = draftOnline = false;
             LoadOfflineCatalog();
             try { SaveConnectionSettings(false, apiUrl); message = "Account disconnected on this installation. Revoke its token on the website if it should no longer work."; }
@@ -876,6 +1083,8 @@ namespace Kspsr.KspMod
             var config = File.Exists(settingsPath) ? ConfigNode.Load(settingsPath) : new ConfigNode("KSPSR");
             if (config == null) throw new IOException("Settings file could not be read.");
             var uri = new Uri(url);
+            if (savedPilot.Length == 0) config.RemoveValue("savedPilot");
+            else config.SetValue("savedPilot", savedPilot, true);
             config.SetValue("mode", online ? "online" : "offline", true);
             config.SetValue("apiScheme", uri.Scheme, true);
             config.SetValue("apiHost", uri.Host, true);
@@ -892,7 +1101,7 @@ namespace Kspsr.KspMod
                 try { SaveConnectionSettings(false, apiUrl); }
                 catch (Exception) { failure = "Could not save offline settings."; }
                 if (failure != null) { message = failure; busy = false; yield break; }
-                onlineMode = false; message = "Offline practice selected.";
+                onlineMode = false; message = "";
                 LoadOfflineCatalog();
                 yield break;
             }
@@ -914,14 +1123,18 @@ namespace Kspsr.KspMod
                 if (identity == null || !identity.Success || !Guid.TryParse(identity.Value.userId, out id) || id == Guid.Empty || string.IsNullOrWhiteSpace(identity.Value.username))
                 { message = identity == null ? "Account connection was interrupted." : (identity.Error ?? "The server returned an invalid account."); yield break; }
                 string failure = null;
-                try { OnlineSettings.SaveToken(tokenPath, draftToken); SaveConnectionSettings(true, normalized); }
+                try
+                {
+                    OnlineSettings.SaveToken(tokenPath, draftToken);
+                    savedPilot = identity.Value.username;
+                    SaveConnectionSettings(true, normalized);
+                }
                 catch (Exception) { failure = "Could not save the account token and settings securely on this computer."; }
                 if (failure != null) { message = failure; yield break; }
                 if (client != null) client.Dispose();
                 client = candidate; candidate = null;
                 apiUrl = normalized; draftUrl = normalized; token = draftToken; onlineMode = true; connectedAccount = identity.Value;
                 yield return Refresh();
-                if (connectedAccount != null) message = "Connected to pilot " + connectedAccount.username + ".";
             }
             finally { if (candidate != null) candidate.Dispose(); busy = false; }
         }
@@ -931,6 +1144,8 @@ namespace Kspsr.KspMod
             if (instance != this) return;
             if (client != null) client.Dispose();
             StopAllCoroutines();
+            if (spaceCenterLocked) InputLockManager.RemoveControlLock(SpaceCenterLock);
+            theme?.Dispose();
             instance = null;
         }
     }

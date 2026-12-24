@@ -6,9 +6,11 @@ KSPSR is a Kerbal Space Program 1 mod for timed challenges. It supports offline 
 
 Get the mod or an optional launcher from the [latest GitHub release](https://github.com/AnthonyDMen/Kspsr/releases/latest).
 
-- [Manual mod ZIP](https://github.com/AnthonyDMen/Kspsr/releases/latest/download/kspsr-mod.zip). Extract it and copy `GameData/KSPSR` into a clean KSP 1.12.5 game’s `GameData` folder. Launch that copy of KSP and open KSPSR on the main menu.
+- [Manual mod ZIP](https://github.com/AnthonyDMen/Kspsr/releases/latest/download/kspsr-mod.zip). Extract it and copy `GameData/KSPSR` into a clean KSP 1.12.5 game’s `GameData` folder. Launch that copy of KSP and select **Timed Challenges** below **Start Game**.
 - [Linux launcher](https://github.com/AnthonyDMen/Kspsr/releases/latest/download/kspsr-launcher-linux.zip) requires Python 3 with Tk.
 - [Windows launcher](https://github.com/AnthonyDMen/Kspsr/releases/latest/download/kspsr-launcher-windows.zip) includes a standalone executable.
+
+Open **Timed Challenges** from the main menu or Space Center. Select a challenge, then **Preview Practice Limits** to see the budget and delta-v cap before starting. For official runs and Head to Head, connect your pilot token in **Settings**. Offline Practice displays the last connected pilot name while the account is saved. Forgetting the account restores the local pilot name.
 
 Official solo runs require the Steam build of KSP 1.12.5.3190 on Windows or Linux with KSPSR as the only mod. Stock DLC can stay installed. Head to Head uses a separate integrity baseline for each platform. Both platforms support offline practice.
 
@@ -24,7 +26,7 @@ This is a development build. Server checks evaluate submitted observations; they
 
 ## Packaging
 
-Set the release number in `src/Kspsr.KspMod/Kspsr.KspMod.csproj`. Build with `-c Release` against your local KSP assemblies, then run `python3 scripts/package_mod.py`. The release uses the same number in the GitHub tag, the ZIP's `VERSION.txt`, and the in-game panel.
+Set the release number in `src/Kspsr.KspMod/Kspsr.KspMod.csproj`. Build with `-c Release` against your local KSP assemblies, then run `python3 scripts/package_mod.py`. The release uses the same number in the GitHub tag, the ZIP's `VERSION.txt`, and the Timed Challenges footer.
 
 The release workflow publishes the mod ZIP and both launchers. Package the Linux launcher script and its README in `dist/kspsr-launcher-linux.zip`. GitHub Actions tests, builds, and packages the Windows launcher. **Update from GitHub** verifies the GitHub SHA-256 digest before installing the mod ZIP.
 

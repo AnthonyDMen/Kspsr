@@ -91,6 +91,9 @@ namespace Kspsr.KspMod
         }
         public IEnumerator Challenges(Action<ApiReply<ChallengeList>> done) { return Send("GET", "/api/v1/challenges", null, done); }
         public IEnumerator Challenge(string id, int version, Action<ApiReply<Challenge>> done) { return Send("GET", ChallengePath(id, version), null, done); }
+        public IEnumerator Standings(Action<ApiReply<MatchLeaderboard>> done)
+        { return Send("GET", "/api/v1/matches/leaderboard?limit=100", null, done); }
+
         public IEnumerator Leaderboard(string id, int version, Action<ApiReply<Leaderboard>> done) { return Send("GET", ChallengePath(id, version) + "/leaderboard?limit=20", null, done); }
         public IEnumerator Run(string id, Action<ApiReply<RunRecord>> done) { return Send("GET", "/api/v1/runs/" + Uri.EscapeDataString(id), null, done); }
         public IEnumerator RunValidation(string id, Action<ApiReply<RunValidation>> done) { return Send("GET", "/api/v1/runs/" + Uri.EscapeDataString(id) + "/validation", null, done); }

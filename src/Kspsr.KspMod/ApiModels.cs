@@ -184,6 +184,18 @@ namespace Kspsr.KspMod
         public LeaderboardMetrics metrics;
         public double? rankedRealElapsedSeconds;
     }
+    [Serializable] public sealed class MatchLeaderboard
+    {
+        public string ordering;
+        public MatchStanding[] items;
+    }
+
+    [Serializable] public sealed class MatchStanding
+    {
+        public AccountIdentity account;
+        public int wins, losses, totalMatches;
+    }
+
     [Serializable] public sealed class Leaderboard
     {
         public string challengeId;
