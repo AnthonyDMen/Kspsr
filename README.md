@@ -1,10 +1,14 @@
 # KSPSR
 
-KSPSR is a Kerbal Space Program 1 mod for timed challenges. It supports offline practice and online server-connected runs. KSP is not included.
+KSPSR is a Kerbal Space Program 1 mod for timed challenges. Plant a flag on the Mun or dock with a target in Kerbin orbit. Practice offline, run an official Solo attempt, or race another pilot in Head to Head on the same seed. You need your own copy of KSP.
+
+[Official website and leaderboards](https://kspsr.com/) · [About, showcase, and updates](https://kspsr.com/about.html) · [Install guide](https://kspsr.com/download.html)
+
+Season 0 pilot accounts are invite-only. Join the [KSPSR Discord](https://discord.gg/5pmZSAfqST) and ask for an invite in **#general**. Offline practice is open to everyone.
 
 ## Downloads
 
-Get the mod or an optional launcher from the [latest GitHub release](https://github.com/AnthonyDMen/Kspsr/releases/latest).
+Use the manual ZIP from the [latest GitHub release](https://github.com/AnthonyDMen/Kspsr/releases/latest). CKAN and CurseForge listings are planned. The optional launchers can set up a separate copy of KSP for KSPSR.
 
 - [Manual mod ZIP](https://github.com/AnthonyDMen/Kspsr/releases/latest/download/kspsr-mod.zip). Extract it and copy `GameData/KSPSR` into a clean KSP 1.12.5 game’s `GameData` folder. Launch that copy of KSP and select **Timed Challenges** below **Start Game**.
 - [Linux launcher](https://github.com/AnthonyDMen/Kspsr/releases/latest/download/kspsr-launcher-linux.zip) requires Python 3 with Tk.
