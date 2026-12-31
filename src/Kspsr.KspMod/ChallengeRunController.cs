@@ -27,8 +27,12 @@ namespace Kspsr.KspMod
             public string targetVesselId;
         }
         private bool DockRun { get { return run != null && run.parameters != null && run.parameters.challengeId == "first-dock"; } }
+        internal bool PlaneRun { get { return run != null && run.parameters != null && run.parameters.challengeId == PlaneRaceRules.Id; } }
+        private EditorFacility RunEditor { get { return PlaneRun ? EditorFacility.SPH : EditorFacility.VAB; } }
+        private string RunEditorName { get { return PlaneRun ? "SPH" : "VAB"; } }
+        private string FlagBody { get { return PlaneRun ? "Kerbin" : "Mun"; } }
         private bool HasCompletion { get { return run != null && (run.metrics.completion != null || run.firstDockMetrics != null); } }
-        private string ChallengeName { get { return DockRun ? "First to Dock" : "Mun Flag"; } }
+        private string ChallengeName { get { return DockRun ? "First to Dock" : PlaneRun ? PlaneRaceRules.Name : "Mun Flag"; } }
         private Stopwatch timer = new Stopwatch();
         // Match race time spans all local attempts; attempt telemetry has its own clock.
         private readonly Stopwatch matchRaceTimer = new Stopwatch();
@@ -100,6 +104,7 @@ namespace Kspsr.KspMod
         private string launchGateMessage = "Waiting for a build.";
         private Guid launchVessel;
         private Vessel pendingFlagVessel;
+        private bool planeLiftedOff;
         private string flagPlanterName;
         private string flagSpawnerName;
         private double flagUt;
@@ -147,11 +152,28 @@ namespace Kspsr.KspMod
 
         public void Start()
         {
-            if (HighLogic.LoadedScene == GameScenes.MAINMENU) CleanupAbandonedChallengeSaves();
+            if (HighLogic.LoadedScene == GameScenes.MAINMENU)
+            {
+                try { DiscardOutbox.Recover(ActiveAttemptDirectory, DiscardDirectory); }
+                catch (Exception error) { UnityEngine.Debug.LogWarning("[KSPSR] Could not recover a pending solo attempt: " + error.GetType().Name); }
+                CleanupAbandonedChallengeSaves();
+            }
             StartCoroutine(RetryPendingDiscards());
         }
 
         private string DiscardDirectory { get { return Path.Combine(KSPUtil.ApplicationRootPath, "GameData/KSPSR/PluginData/PendingDiscards"); } }
+        private string ActiveAttemptDirectory { get { return Path.Combine(KSPUtil.ApplicationRootPath, "GameData/KSPSR/PluginData/ActiveSoloAttempts"); } }
+
+        private void RememberSoloAttempt(AttemptIssued attempt, string url)
+        {
+            DiscardOutbox.Save(ActiveAttemptDirectory, new PendingDiscard { attemptId = attempt.attemptId, runId = attempt.runId, credential = attempt.credential, apiUrl = url });
+        }
+
+        private void ForgetSoloAttempt(string attemptId)
+        {
+            try { DiscardOutbox.Forget(ActiveAttemptDirectory, attemptId); }
+            catch (Exception error) { UnityEngine.Debug.LogWarning("[KSPSR] Could not remove a solo recovery record: " + error.GetType().Name); }
+        }
 
         private void QueueDiscard(AttemptIssued attempt, string url)
         {
@@ -159,6 +181,7 @@ namespace Kspsr.KspMod
             try
             {
                 DiscardOutbox.Save(DiscardDirectory, new PendingDiscard { attemptId = attempt.attemptId, runId = attempt.runId, credential = attempt.credential, apiUrl = url });
+                ForgetSoloAttempt(attempt.attemptId);
                 StartCoroutine(FlushPendingDiscards());
             }
             catch (Exception exception)
@@ -318,6 +341,13 @@ namespace Kspsr.KspMod
                 yield return issuer.CreateAttempt(challengeId, challengeVersion, account.username, ClientVersion, result => response = result);
                 if (response == null || !response.Success) { done(response == null ? "Attempt authorization was interrupted." : response.Error); yield break; }
                 var issued = response.Value;
+                try { RememberSoloAttempt(issued, apiUrl); }
+                catch (Exception error)
+                {
+                    QueueDiscard(issued, apiUrl);
+                    done("Could not save the recovery record for this official attempt: " + error.GetType().Name);
+                    yield break;
+                }
                 if (!AttemptClientPolicy.SameOnlineAccount(issued, account))
                 { QueueDiscard(issued, apiUrl); done("Server did not authorize this attempt for the connected pilot account."); yield break; }
                 if (issued.parameters == null || issued.parameters.challengeId != challengeId || issued.parameters.challengeVersion != challengeVersion)
@@ -441,7 +471,7 @@ namespace Kspsr.KspMod
                 var installError = OfficialInstallError();
                 if (installError != null) { QueueDiscard(attempt, apiUrl); return installError; }
                 try { AttemptClientPolicy.ValidateIssued(attempt); }
-                catch (FormatException) { return "The server could not authorize this attempt. Refresh the API and try again."; }
+                catch (FormatException) { QueueDiscard(attempt, apiUrl); return "The server could not authorize this attempt. Refresh the API and try again."; }
             }
             currentAttempt = attempt;
             if (checkpointClient != null) { checkpointClient.Dispose(); checkpointClient = null; }
@@ -565,8 +595,8 @@ namespace Kspsr.KspMod
         }
         private string StartRunCore(ChallengeParameters parameters, string apiUrl, string participant, string clickedAtUtc, Stopwatch attemptTimer, bool offline)
         {
-            if (parameters == null || (parameters.challengeId != "mun-flag" && parameters.challengeId != "first-dock") || parameters.challengeVersion != 1 ||
-                parameters.seed < 0 || !Finite(parameters.deltaVLimitMps) || parameters.deltaVLimitMps <= 0 ||
+            if (parameters == null || (parameters.challengeId != "mun-flag" && parameters.challengeId != "first-dock" && parameters.challengeId != PlaneRaceRules.Id) || parameters.challengeVersion != 1 ||
+                parameters.seed < 0 || (parameters.challengeId == PlaneRaceRules.Id ? !PlaneRaceRules.ParametersValid(parameters) : !Finite(parameters.deltaVLimitMps) || parameters.deltaVLimitMps <= 0) ||
                 !Finite(parameters.budgetLimitFunds) || parameters.budgetLimitFunds <= 0 || string.IsNullOrEmpty(parameters.budgetTier) || !Finite(parameters.initialUniversalTime) || parameters.initialUniversalTime < 0)
                 return "Fetch the current challenge limits before starting.";
             if (HighLogic.LoadedScene != GameScenes.MAINMENU && HighLogic.LoadedScene != GameScenes.SPACECENTER)
@@ -606,13 +636,20 @@ namespace Kspsr.KspMod
             if (client != null) { client.Dispose(); client = null; }
             try
             {
+                var metrics = parameters.challengeId == PlaneRaceRules.Id
+                    ? new PlaneRaceMetrics { partLimit = parameters.partLimit, finishTarget = parameters.finishTarget, partsProfile = PlaneRaceRules.Profile }
+                    : new MunFlagMetrics();
+                metrics.seed = parameters.seed;
+                metrics.deltaVLimitMps = parameters.deltaVLimitMps;
+                metrics.budgetTier = parameters.budgetTier;
+                metrics.budgetLimitFunds = parameters.budgetLimitFunds;
+                metrics.startedAtUtc = clickedAtUtc;
+                metrics.initialUniversalTime = metrics.gameStartUniversalTime = parameters.initialUniversalTime;
                 run = new LocalRun
                 {
                     runId = id, attemptId = offline ? null : currentAttempt.attemptId, saveFolder = folder, apiUrl = apiUrl, participantLabel = participant, offline = offline, accountLinked = !offline,
                     state = parameters.challengeId == "first-dock" ? "preparing" : "running", parameters = parameters, target = targetManifest, submission = offline ? "Offline practice — no server submission or authentication." : "Not yet submitted for final server checks.",
-                    metrics = new MunFlagMetrics { seed = parameters.seed, deltaVLimitMps = parameters.deltaVLimitMps,
-                        budgetTier = parameters.budgetTier, budgetLimitFunds = parameters.budgetLimitFunds,
-                        startedAtUtc = clickedAtUtc, initialUniversalTime = parameters.initialUniversalTime, gameStartUniversalTime = parameters.initialUniversalTime }
+                    metrics = metrics
                 };
                 if (!AddEvidence("run-start", null, 0, parameters.initialUniversalTime)) throw new InvalidOperationException("Could not capture attempt run-start evidence.");
                 if (DockRun)
@@ -636,11 +673,12 @@ namespace Kspsr.KspMod
                 launchGateDirty = true;
                 launchGateMessage = "Waiting for a build.";
                 pendingFlagVessel = null;
+                planeLiftedOff = false;
                 flagPlanterName = null;
                 flagSpawnerName = null;
                 dockCandidate = null;
                 diskError = "";
-                var rules = GameParameters.GetDefaultParameters(Game.Modes.SANDBOX, GameParameters.Preset.Normal);
+                var rules = GameParameters.GetDefaultParameters(Game.Modes.SANDBOX, PlaneRun ? GameParameters.Preset.Hard : GameParameters.Preset.Normal);
                 rules.Difficulty.AllowStockVessels = false;
                 rules.Difficulty.AllowOtherLaunchSites = false;
                 rules.Editor.CanLoad = false;
@@ -651,7 +689,7 @@ namespace Kspsr.KspMod
                 rules.Flight.CanRestart = false;
                 rules.Flight.CanLeaveToEditor = false;
                 var game = GamePersistence.CreateNewGame(folder, Game.Modes.SANDBOX, rules,
-                    "Squad/Flags/default", GameScenes.EDITOR, EditorFacility.VAB);
+                    "Squad/Flags/default", GameScenes.EDITOR, RunEditor);
                 game.Title = "KSPSR " + ChallengeName + " — seed " + parameters.seed;
                 game.Description = "Isolated unverified " + ChallengeName + " run. Existing saves are not modified.";
                 // CreateNewGame resets UT to zero. Set and persist the API's seeded
@@ -844,8 +882,38 @@ namespace Kspsr.KspMod
             HighLogic.LoadScene(GameScenes.MAINMENU);
         }
 
+        private FinePrint.Waypoint planeFinishWaypoint;
+
+        private void UpdatePlaneFinishWaypoint()
+        {
+            bool show = PlaneRun && Running && InRunSave && HighLogic.LoadedSceneIsFlight;
+            if (!show)
+            {
+                if (planeFinishWaypoint != null)
+                {
+                    ScenarioCustomWaypoints.RemoveWaypoint(planeFinishWaypoint);
+                    planeFinishWaypoint = null;
+                }
+                return;
+            }
+            if (planeFinishWaypoint != null || ScenarioCustomWaypoints.Instance == null || MapView.MapCamera == null) return;
+            var target = run.parameters.finishTarget;
+            if (target == null) return;
+            planeFinishWaypoint = new FinePrint.Waypoint
+            {
+                celestialName = "Kerbin", name = target.name + " — finish",
+                latitude = target.latitudeDeg, longitude = target.longitudeDeg,
+                nodeCaption1 = "Plant a flag within " + target.radiusM + " m",
+                navigationId = Guid.NewGuid(), radius = target.radiusM
+            };
+            // Stock mission waypoints go through this scenario, which configures
+            // the icon, navigation, fade range and mission lifetime.
+            ScenarioCustomWaypoints.AddWaypoint(planeFinishWaypoint, true);
+        }
+
         public void Update()
         {
+            UpdatePlaneFinishWaypoint();
             if (matchRoundEndPending && Running) FinishMatchRound(matchLiveStatus);
             UpdateDockTargetProtection();
             if (submissionSession != null && !submissionSession.Active(run,
@@ -908,10 +976,11 @@ namespace Kspsr.KspMod
             if (HighLogic.LoadedSceneIsEditor)
             {
                 if (EditorLogic.fetch == null || !EditorLogic.fetch.FSMStarted) return;
+                if (EditorDriver.editorFacility != RunEditor) { Invalidate("Build in the run’s " + RunEditorName + "."); return; }
                 if (!run.gameClockStarted)
                 {
                     if (Math.Abs(ut - run.parameters.initialUniversalTime) > 0.001)
-                    { Invalidate("Blank VAB did not load the API's seeded initial universal time."); return; }
+                    { Invalidate("Blank " + RunEditorName + " did not load the API’s seeded initial universal time."); return; }
                     run.metrics.gameStartUniversalTime = run.parameters.initialUniversalTime;
                     run.gameClockStarted = true;
                     if (!AddEvidence("vab-ready", null, timer.Elapsed.TotalSeconds, run.parameters.initialUniversalTime)) return;
@@ -924,6 +993,15 @@ namespace Kspsr.KspMod
             {
                 var vessel = FlightGlobals.ActiveVessel;
                 if (vessel == null) return;
+                if (PlaneRun && vessel.loaded && !vessel.packed && !vessel.isEVA)
+                {
+                    if (!planeLiftedOff)
+                        foreach (var part in vessel.parts) if (part.started) PlaneRaceRules.LockRapier(part, true);
+                    if (launchRecorded && IsKerbinVessel(vessel) &&
+                        (vessel.situation == Vessel.Situations.FLYING || vessel.situation == Vessel.Situations.SUB_ORBITAL ||
+                         vessel.situation == Vessel.Situations.ORBITING))
+                        planeLiftedOff = true;
+                }
                 // If stock or another path briefly selects the protected target,
                 // never record it as player evidence or fail the attempt.
                 if (DockRun && run.target != null && vessel.id.ToString() == run.target.vesselId) return;
@@ -946,7 +1024,7 @@ namespace Kspsr.KspMod
                         measured = true;
                         launchVessel = vessel.id;
                     }
-                    RecordLaunch(vessel, "VAB-approved Kerbin craft entered flight");
+                    RecordLaunch(vessel, RunEditorName + "-approved Kerbin craft entered flight");
                 }
                 else if (!launchRecorded && IsMeasuredKerbinVessel(vessel) &&
                     vessel.situation != Vessel.Situations.PRELAUNCH && vessel.situation != Vessel.Situations.LANDED)
@@ -1050,7 +1128,7 @@ namespace Kspsr.KspMod
             try
             {
                 var dv = vessel.VesselDeltaV;
-                if (dv == null || !dv.IsReady || dv.SimulationRunning) return;
+                if (!PlaneRun && (dv == null || !dv.IsReady || dv.SimulationRunning)) return;
                 string partProblem = CheckParts(vessel);
                 if (partProblem != null) { Invalidate(partProblem); return; }
                 float dry, fuel;
@@ -1068,8 +1146,13 @@ namespace Kspsr.KspMod
                     if (problem != null) { Invalidate(problem); return; }
                     cost += crew.InventoryCosts();
                 }
-                double seaLevel = dv.TotalDeltaVASL;
-                if (!Finite(cost) || cost < 0 || !Finite(seaLevel) || seaLevel <= 0) return;
+                double seaLevel = PlaneRun ? 0 : dv.TotalDeltaVASL;
+                if (!Finite(cost) || cost < 0 || (!PlaneRun && (!Finite(seaLevel) || seaLevel <= 0))) return;
+                if (PlaneRun)
+                {
+                    ((PlaneRaceMetrics)run.metrics).craftPartCount = hardware.Count;
+                    if (hardware.Count > run.parameters.partLimit) { Invalidate("Launch craft exceeds the part cap."); return; }
+                }
                 measured = true;
                 launchVessel = vessel.id;
                 run.metrics.craftCostFunds = cost;
@@ -1100,7 +1183,7 @@ namespace Kspsr.KspMod
             var editor = EditorLogic.fetch;
             if (editor == null || editor.launchBtn == null) return;
             var deltaVOptions = DeltaVGlobals.DeltaVAppValues;
-            if (deltaVOptions == null || deltaVOptions.body == null || deltaVOptions.body.bodyName != "Kerbin")
+            if (!PlaneRun && (deltaVOptions == null || deltaVOptions.body == null || deltaVOptions.body.bodyName != "Kerbin"))
             {
                 measured = false;
                 launchGatePassed = false;
@@ -1130,13 +1213,20 @@ namespace Kspsr.KspMod
                 editor.launchBtn.interactable = false;
                 return;
             }
+            if (PlaneRun)
+                foreach (var part in ship.parts)
+                {
+                    // The stock PAW can refill a mixed tank after the editor ship-modified event.
+                    if (PlaneRaceRules.EmptyForbiddenResources(part)) launchGateDirty = true;
+                    if (launchGateDirty) PlaneRaceRules.LockRapier(part, false);
+                }
             if (!launchGateDirty)
             {
                 editor.launchBtn.interactable = launchGatePassed && stockCraftValid;
                 return;
             }
 
-            var partProblem = CheckParts(ship.parts);
+            var partProblem = CheckParts(ship.parts) ?? (PlaneRun && !PlaneRaceRules.HasJet(ship.parts) ? "Add a stock jet engine." : null);
             if (partProblem != null)
             {
                 measured = false;
@@ -1148,7 +1238,7 @@ namespace Kspsr.KspMod
             }
 
             var dv = ship.vesselDeltaV;
-            if (dv == null || !dv.IsReady || dv.SimulationRunning)
+            if (!PlaneRun && (dv == null || !dv.IsReady || dv.SimulationRunning))
             {
                 measured = false;
                 launchGatePassed = false;
@@ -1163,8 +1253,8 @@ namespace Kspsr.KspMod
                 double cost = ship.GetShipCosts(out dry, out fuel);
                 if (ShipConstruction.ShipManifest != null)
                     cost += ShipConstruction.ShipManifest.GetCrewInventoryCosts();
-                double seaLevel = dv.TotalDeltaVASL;
-                if (!Finite(cost) || cost < 0 || !Finite(seaLevel) || seaLevel <= 0)
+                double seaLevel = PlaneRun ? 0 : dv.TotalDeltaVASL;
+                if (!Finite(cost) || cost < 0 || (!PlaneRun && (!Finite(seaLevel) || seaLevel <= 0)))
                 {
                     measured = false;
                     launchGatePassed = false;
@@ -1177,20 +1267,23 @@ namespace Kspsr.KspMod
                 run.metrics.craftDeltaVMps = seaLevel;
                 bool overBudget = cost > run.parameters.budgetLimitFunds;
                 bool overDeltaV = seaLevel > run.parameters.deltaVLimitMps;
-                if (overBudget || overDeltaV)
+                bool overPartCap = PlaneRun && ship.parts.Count > run.parameters.partLimit;
+                if (PlaneRun) ((PlaneRaceMetrics)run.metrics).craftPartCount = ship.parts.Count;
+                if (overBudget || overDeltaV || overPartCap)
                 {
                     measured = false;
                     launchGatePassed = false;
                     editor.launchBtn.interactable = false;
                     launchGateMessage = overBudget
                         ? "BLOCKED — " + cost.ToString("N0", CultureInfo.InvariantCulture) + " / " + run.parameters.budgetLimitFunds.ToString("N0", CultureInfo.InvariantCulture) + " Funds"
+                        : overPartCap ? "BLOCKED — " + ship.parts.Count + " / " + run.parameters.partLimit + " parts"
                         : "BLOCKED — " + seaLevel.ToString("N0", CultureInfo.InvariantCulture) + " / " + run.parameters.deltaVLimitMps.ToString("N0", CultureInfo.InvariantCulture) + " m/s Kerbin sea-level Δv";
                 }
                 else
                 {
                     launchGatePassed = true;
                     editor.launchBtn.interactable = true;
-                    launchGateMessage = "READY — within budget and Kerbin sea-level Δv caps.";
+                    launchGateMessage = PlaneRun ? "READY — within the Funds and part caps." : "READY — within budget and Kerbin sea-level Δv caps.";
                 }
                 launchGateDirty = false;
             }
@@ -1232,7 +1325,7 @@ namespace Kspsr.KspMod
                 return;
             }
             staged = true;
-            if (!measured && !launchGatePassed) Invalidate("Staging is blocked until the VAB budget and Kerbin sea-level delta-v checks pass.");
+            if (!measured && !launchGatePassed) Invalidate("Staging is blocked until the " + RunEditorName + " craft checks pass.");
         }
         private void OnLaunch(EventReport report)
         {
@@ -1395,9 +1488,11 @@ namespace Kspsr.KspMod
             var planter = FlightGlobals.ActiveVessel;
             // CreateFlag fires before the newborn flag's normal physics update.
             // Observe the already initialized planting EVA at this exact event;
-            // the stock policy permits its UUID for Mun completion telemetry.
+            // its initialized UUID serves as the completion vessel identity.
             var site = flag.rootPart == null ? flag.GetComponent<FlagSite>() : flag.rootPart.GetComponent<FlagSite>();
-            if (planter == null || planter.mainBody == null || planter.mainBody.bodyName != "Mun") return;
+            if (planter == null || planter.mainBody == null || planter.mainBody.bodyName != FlagBody) return;
+            if (PlaneRun && (!planeLiftedOff || !planter.Landed || planter.Splashed ||
+                PlaneRaceRules.DistanceM(run.parameters.finishTarget, planter.latitude, planter.longitude) > run.parameters.finishTarget.radiusM + 10)) return;
             try
             {
                 bool origin = planter.isEVA && planter.rootPart != null && StockCrewAvatar.Recognized(planter.rootPart) &&
@@ -1407,25 +1502,45 @@ namespace Kspsr.KspMod
                 flagUt = Planetarium.GetUniversalTime();
                 flagReal = timer.Elapsed.TotalSeconds;
                 flagUtc = UtcNow();
-                flagEvidence = FlagPlantEvidence.FromObservedPlanter(CaptureEvidence("completion", planter, flagReal, flagUt), origin);
+                flagEvidence = FlagPlantEvidence.FromObservedPlanter(CaptureEvidence("completion", planter, flagReal, flagUt), origin, FlagBody);
                 pendingFlagVessel = flag; // Stable object identity; newborn UUID may not yet be ready.
                 flagPlanterName = planter.rootPart.protoModuleCrew[0].name;
                 flagSpawnerName = site.placedBy;
-                UnityEngine.Debug.Log("[KSPSR] Captured first Mun flag plant from initialized planting EVA at UT=" + flagUt.ToString("R", CultureInfo.InvariantCulture) +
+                UnityEngine.Debug.Log("[KSPSR] Captured " + FlagBody + " flag plant from initialized planting EVA at UT=" + flagUt.ToString("R", CultureInfo.InvariantCulture) +
                     "; awaiting the matching stock placement/name callback.");
             }
-            catch (Exception exception) { Invalidate("Cannot observe Mun flag plant: " + AttemptClientPolicy.SafeError(exception.Message)); }
+            catch (Exception exception) { Invalidate("Cannot observe " + FlagBody + " flag plant: " + AttemptClientPolicy.SafeError(exception.Message)); }
         }
         private void OnFlagNamed(FlagSite site)
         {
-            if (DockRun || !Running || !InRunSave || site == null || site.vessel == null || site.vessel.mainBody == null || site.vessel.mainBody.bodyName != "Mun") return;
-            if (!launchRecorded || !measured || pendingFlagVessel != site.vessel || flagSpawnerName != site.placedBy) { Invalidate("Mun flag completion has no matching launch/plant measurements."); return; }
+            if (DockRun || !Running || !InRunSave || site == null || site.vessel == null || site.vessel.mainBody == null || site.vessel.mainBody.bodyName != FlagBody) return;
+            if (PlaneRun)
+            {
+                if (pendingFlagVessel != site.vessel) return;
+                if (site.part == null || flagEvidence == null)
+                { Invalidate("The Kerbin flag position could not be measured."); return; }
+                var body = site.vessel.mainBody;
+                var flagPosition = site.part.transform.position;
+                double latitude = body.GetLatitude(flagPosition);
+                double longitude = NormalizeLongitude(body.GetLongitude(flagPosition));
+                if (!Finite(latitude) || !Finite(longitude) ||
+                    PlaneRaceRules.DistanceM(run.parameters.finishTarget, latitude, longitude) > run.parameters.finishTarget.radiusM)
+                {
+                    pendingFlagVessel = null;
+                    flagEvidence = null;
+                    return;
+                }
+                var metrics = (PlaneRaceMetrics)run.metrics;
+                metrics.flagLatitudeDeg = flagEvidence.latitudeDeg = latitude;
+                metrics.flagLongitudeDeg = flagEvidence.longitudeDeg = longitude;
+            }
+            if (!launchRecorded || !measured || pendingFlagVessel != site.vessel || flagSpawnerName != site.placedBy) { Invalidate(FlagBody + " flag completion has no matching launch/plant measurements."); return; }
             if (!ValidName(flagPlanterName, 64) || !ValidName(site.vessel.vesselName, 128)) { Invalidate("Flag or Kerbal name is empty, too long, or contains control characters."); return; }
             if (!run.gameClockStarted || flagUt < run.metrics.gameStartUniversalTime || flagUt < run.metrics.launchUniversalTime || DateTimeOffset.Parse(flagUtc, CultureInfo.InvariantCulture) < DateTimeOffset.Parse(run.metrics.startedAtUtc, CultureInfo.InvariantCulture))
             { Invalidate("Completion clocks precede the run start."); return; }
             run.metrics.realElapsedSeconds = flagReal;
             run.metrics.inGameElapsedSeconds = run.metrics.editorElapsedSeconds + flagUt - run.metrics.launchUniversalTime;
-            run.metrics.completion = new FlagCompletion { universalTime = flagUt, recordedAtUtc = flagUtc,
+            run.metrics.completion = new FlagCompletion { body = FlagBody, universalTime = flagUt, recordedAtUtc = flagUtc,
                 kerbalName = flagPlanterName, flagName = site.vessel.vesselName };
             if (flagEvidence == null || !AddEvidence(flagEvidence)) return;
             run.frozenMetricsJson = RankedApiClient.MetricsJson(run.metrics);
@@ -1433,6 +1548,7 @@ namespace Kspsr.KspMod
             timer.Stop();
             SaveLocal();
             visible = true;
+            SavePersonalIfEnabled();
             if (!run.offline) StartCoroutine(Submit());
         }
 
@@ -1554,6 +1670,7 @@ namespace Kspsr.KspMod
             timer.Stop();
             SaveLocal();
             visible = true;
+            SavePersonalIfEnabled();
             if (!run.offline) StartCoroutine(Submit());
         }
         private static bool Contains(string[] ids, string id) { return ids != null && Array.IndexOf(ids, id) >= 0; }
@@ -1575,11 +1692,11 @@ namespace Kspsr.KspMod
             return docking != null && docking.nodeType == "size1";
         }
 
-        private static string CheckParts(Vessel vessel)
+        private string CheckParts(Vessel vessel)
         {
             return vessel == null ? null : CheckParts(vessel.parts, true);
         }
-        private static string CheckParts(System.Collections.Generic.IList<Part> parts, bool runtime = false)
+        private string CheckParts(System.Collections.Generic.IList<Part> parts, bool runtime = false)
         {
             foreach (var part in parts)
             {
@@ -1599,17 +1716,31 @@ namespace Kspsr.KspMod
                     return "Unrecognized crew avatar or EVA part in a construction craft: " + (part.partInfo == null ? part.name : part.partInfo.name);
                 }
                 if (!avatar && !BasePart(part.partInfo)) return "DLC/non-base-game or unknown part: " + (part.partInfo == null ? part.name : part.partInfo.name);
+                if (!avatar && PlaneRun)
+                {
+                    if (runtime) PlaneRaceRules.LockRapier(part, true);
+                    var hardwareProblem = PlaneRaceRules.CheckHardware(part, runtime);
+                    if (hardwareProblem != null) return hardwareProblem;
+                }
                 foreach (var inventory in part.FindModulesImplementing<ModuleInventoryPart>())
                 { var problem = CheckInventory(inventory); if (problem != null) return problem; }
             }
             return null;
         }
-        private static string CheckInventory(ModuleInventoryPart inventory)
+        private string CheckInventory(ModuleInventoryPart inventory)
         {
             if (inventory == null) return null;
             foreach (var stored in inventory.storedParts.Values)
-                if (stored != null && stored.quantity > 0 && (CrewAvatarPolicy.KnownName(stored.partName) || !BasePart(PartLoader.getPartInfoByName(stored.partName))))
+            {
+                if (stored == null || stored.quantity <= 0) continue;
+                var available = PartLoader.getPartInfoByName(stored.partName);
+                if (CrewAvatarPolicy.KnownName(stored.partName) || !BasePart(available))
                     return "DLC/non-base-game or unknown inventory part: " + stored.partName;
+                if (PlaneRun && !PlaneRaceRules.Allows(available))
+                    return "Inventory part is unavailable in the plane race: " + stored.partName;
+                if (PlaneRun && (available.partPrefab.Resources.Contains("MonoPropellant") || available.partPrefab.Resources.Contains("Oxidizer")))
+                    return "Parts designed to hold oxidizer or monopropellant cannot be carried as cargo.";
+            }
             return null;
         }
         private static bool BasePart(AvailablePart part)
@@ -1684,6 +1815,14 @@ namespace Kspsr.KspMod
                 var editor = EditorLogic.fetch;
                 if (editor == null || editor.ship == null || editor.ship.parts.Count == 0)
                 { Invalidate("Player build is unavailable at rollout."); return; }
+                if (PlaneRun)
+                {
+                    launchGateDirty = true;
+                    UpdateLaunchGate();
+                    var partProblem = CheckParts(editor.ship.parts);
+                    if (!launchGatePassed || partProblem != null)
+                    { Invalidate(partProblem ?? "The SPH build did not pass runway launch checks."); return; }
+                }
                 ownBuildCache = editor.ship.SaveShip().CreateCopy();
                 ownBuildCacheHash = DockingTargetSetup.HashSnapshot(ownBuildCache);
                 prelaunchReturnAvailable = expectedPrelaunchSpaceCenterLoad = expectedPrelaunchEditorLoad = false;
@@ -1700,7 +1839,7 @@ namespace Kspsr.KspMod
                 run.metrics.craftCostFunds = run.metrics.craftDeltaVMps = 0;
                 UnityEngine.Debug.Log("[KSPSR] Armed one grounded prelaunch Space Center return; original player build retained in memory.");
             }
-            else if (!launchRecorded && prelaunchReturnAvailable && HighLogic.LoadedScene == GameScenes.SPACECENTER && scene == GameScenes.EDITOR && EditorDriver.editorFacility == EditorFacility.VAB)
+            else if (!launchRecorded && prelaunchReturnAvailable && HighLogic.LoadedScene == GameScenes.SPACECENTER && scene == GameScenes.EDITOR && EditorDriver.editorFacility == RunEditor)
             {
                 if (!OwnBuildCacheValid()) { Invalidate("Original player-build cache is unavailable or changed."); return; }
                 ShipConstruction.ShipConfig = ownBuildCache.CreateCopy();
@@ -1740,6 +1879,10 @@ namespace Kspsr.KspMod
             timer.Stop();
             visible = true;
             SaveLocal();
+            // A solo attempt cannot be finished after invalidation. Release its
+            // server slot now, even if the player later closes KSP from the editor.
+            if (!run.offline && !matchRun && !run.serverAccepted)
+                QueueDiscard(currentAttempt, run.apiUrl);
             UnityEngine.Debug.LogWarning("[KSPSR] Invalid run: " + reason);
         }
 
@@ -1845,10 +1988,7 @@ namespace Kspsr.KspMod
                     {
                         if (response.Value.runId != submitted.runId)
                         { submitted.submission = "API returned a different run identity. Automatic retry stopped; manual retry is available."; yield break; }
-                        submitted.serverAccepted = true;
-                        if (!matchRun && response.Value.rankedRealElapsedSeconds.HasValue)
-                            soloElapsedOffset = Math.Max(0, response.Value.rankedRealElapsedSeconds.Value - submitted.metrics.realElapsedSeconds);
-                        submitted.serverOfficial = response.Value.official;
+                        RecordAcceptedFinish(response.Value);
                         var decision = response.Value.serverDecision;
                         if (decision == null)
                         {
@@ -1859,7 +1999,8 @@ namespace Kspsr.KspMod
                             decision = validation != null && validation.Success && validation.Value.runId == submitted.runId && validation.Value.attemptAssessment != null
                                 ? validation.Value.attemptAssessment.serverDecision : null;
                         }
-                        submitted.submission = decision == null ? "Submitted; final server checks are unavailable. Check the website for details."
+                        submitted.submission = response.Value.localOnly ? "OFFICIAL — server checked. This finish was outside your top three."
+                            : decision == null ? "Submitted; final server checks are unavailable. Check the website for details."
                             : decision.status == "checked" && response.Value.official ? "OFFICIAL — account, rules and live checkpoints passed server checks. Client physics remain unverified."
                             : decision.status == "checked" ? "Server checks passed, but this response is not designated official."
                             : decision.status == "review" ? "SERVER CHECKS NEED REVIEW — " + decision.reason
@@ -2018,6 +2159,13 @@ namespace Kspsr.KspMod
                         yield break;
                     }
                     next = reply.Value;
+                    try { RememberSoloAttempt(next, run.apiUrl); }
+                    catch (Exception error)
+                    {
+                        QueueDiscard(next, run.apiUrl);
+                        diskError = "Could not save the reset attempt recovery record: " + error.GetType().Name;
+                        yield break;
+                    }
                     DateTimeOffset root, issued;
                     if (!AttemptClientPolicy.SameOnlineAccount(next, currentAccount) || !string.IsNullOrEmpty(next.matchId) ||
                         !AttemptClientPolicy.SameParameters(run.parameters, next.parameters) || currentAttempt.rulesSha256 != next.rulesSha256 ||
@@ -2027,6 +2175,7 @@ namespace Kspsr.KspMod
                         diskError = "Reset response did not match this Solo run. Retry the reset.";
                         yield break;
                     }
+                    ForgetSoloAttempt(currentAttempt.attemptId);
                     soloElapsedOffset = Math.Max(RealElapsed(), (issued - root).TotalSeconds);
                 }
                 soloResetTimer = Stopwatch.StartNew();
@@ -2082,6 +2231,40 @@ namespace Kspsr.KspMod
             finally { if (issuer != null) issuer.Dispose(); busy = false; }
         }
 
+        private void RecordAcceptedFinish(RunRecord result)
+        {
+            run.serverAccepted = true;
+            if (!matchRun && !string.IsNullOrEmpty(run.attemptId)) ForgetSoloAttempt(run.attemptId);
+            if (!matchRun && result.rankedRealElapsedSeconds.HasValue)
+                soloElapsedOffset = Math.Max(0, result.rankedRealElapsedSeconds.Value - run.metrics.realElapsedSeconds);
+            run.serverOfficial = result.official;
+            run.serverLocalOnly = result.localOnly;
+            if (run.personalSaved) SavePersonalFinish();
+        }
+
+        private void SavePersonalIfEnabled()
+        {
+            if (!matchRun && ChallengePanel.Instance?.KeepPersonalResults == true) SavePersonalFinish();
+        }
+
+        private void SavePersonalFinish()
+        {
+            try
+            {
+                PersonalRuns.Save(new PersonalResult
+                {
+                    runId = run.runId, challengeId = run.parameters.challengeId, pilot = run.participantLabel,
+                    mode = run.offline ? "Practice" : matchRun ? "Head to Head" : "Solo",
+                    official = run.serverOfficial, seed = run.parameters.seed,
+                    realSeconds = RealElapsed(), gameSeconds = run.metrics.inGameElapsedSeconds,
+                    finishedAt = run.metrics.completion?.recordedAtUtc ?? run.firstDockMetrics?.completion?.recordedAtUtc
+                });
+                run.personalSaved = true;
+                ChallengePanel.Instance?.RefreshPersonalResults();
+            }
+            catch (Exception error) { diskError = "Could not save the personal finish: " + error.Message; }
+        }
+
         private bool ExportRunData(bool stop)
         {
             if (run == null || run.metrics == null || run.parameters == null || !InRunSave) return false;
@@ -2110,7 +2293,7 @@ namespace Kspsr.KspMod
                     pilot = run.participantLabel, mode = run.offline ? "practice" : matchRun ? "head-to-head" : "official",
                     state = run.state, stopRequested = stop, reason = run.invalidReason,
                     serverAccepted = run.serverAccepted, serverOfficial = run.serverOfficial,
-                    soloLeaderboardEligible = run.serverOfficial && !matchRun,
+                    soloLeaderboardEligible = run.serverOfficial && !matchRun && !run.serverLocalOnly,
                     realElapsedSeconds = RealElapsed(), inGameElapsedSeconds = gameSeconds,
                     parameters = run.parameters, buildAndClockMetrics = run.metrics, docking = run.firstDockMetrics,
                     checkpointCount = checkpoints?.Sequence ?? 0, runEvidence = evidence.Snapshot()
@@ -2298,8 +2481,9 @@ namespace Kspsr.KspMod
             try
             {
                 GUI.skin = HighLogic.Skin;
-                bool vab = HighLogic.LoadedSceneIsEditor && EditorDriver.editorFacility == EditorFacility.VAB;
-                var dock = vab ? VabDock() : new Rect(10, 118, 390, DockRun ? 98 : 72);
+                var hudLabel = new GUIStyle(GUI.skin.label) { wordWrap = false, richText = false, clipping = TextClipping.Clip };
+                bool vab = HighLogic.LoadedSceneIsEditor && EditorDriver.editorFacility == RunEditor;
+                var dock = vab ? VabDock() : new Rect(10, 118, 440, PlaneRun ? 160 : DockRun ? 98 : 72);
                 GUI.Box(dock, "");
                 GUILayout.BeginArea(new Rect(dock.x + 6, dock.y + 4, dock.width - 12, dock.height - 8));
                 GUILayout.BeginHorizontal();
@@ -2311,10 +2495,19 @@ namespace Kspsr.KspMod
                 GUILayout.Label(run.offline ? "OFFLINE PRACTICE" : "ONLINE RUN", new GUIStyle(GUI.skin.label) { wordWrap = false, richText = false }, GUILayout.Width(145), GUILayout.Height(22));
                 GUILayout.EndHorizontal();
                 if (DockRun) GUILayout.Label("First to Dock · " + run.parameters.targetTemplateName, new GUIStyle(GUI.skin.label) { wordWrap = false, richText = false }, GUILayout.Height(22));
+                if (PlaneRun)
+                {
+                    GUILayout.Label(run.parameters.finishTarget.name, hudLabel, GUILayout.Height(26));
+                    if (!vab)
+                    {
+                        GUILayout.Label(PlanePositionLabel(), hudLabel, GUILayout.Height(26));
+                        GUILayout.Label(PlaneBiomeLabel(), hudLabel, GUILayout.Height(26));
+                    }
+                }
                 if (vab)
                 {
                     GUILayout.Label("BUDGET  " + run.parameters.budgetLimitFunds.ToString("N0", CultureInfo.InvariantCulture) + " FUNDS", new GUIStyle(GUI.skin.label) { wordWrap = false, richText = false }, GUILayout.Height(22));
-                    GUILayout.Label("SEA-LEVEL Δv CAP  " + run.parameters.deltaVLimitMps.ToString("N0", CultureInfo.InvariantCulture) + " m/s   ·   SEED " + run.parameters.seed, new GUIStyle(GUI.skin.label) { wordWrap = false, richText = false }, GUILayout.Height(22));
+                    GUILayout.Label((PlaneRun ? "PART CAP  " + run.parameters.partLimit : "SEA-LEVEL Δv CAP  " + run.parameters.deltaVLimitMps.ToString("N0", CultureInfo.InvariantCulture) + " m/s") + "   ·   SEED " + run.parameters.seed, new GUIStyle(GUI.skin.label) { wordWrap = false, richText = false }, GUILayout.Height(22));
                     GUILayout.Label(LaunchGateShortLabel(), new GUIStyle(GUI.skin.label) { wordWrap = false, richText = false }, GUILayout.Height(22));
                 }
                 GUILayout.EndArea();
@@ -2332,6 +2525,26 @@ namespace Kspsr.KspMod
             }
             finally { GUI.skin = skin; GUI.enabled = enabled; }
         }
+        private static double NormalizeLongitude(double longitude)
+        {
+            return ((longitude + 180) % 360 + 360) % 360 - 180;
+        }
+        private string PlanePositionLabel()
+        {
+            var vessel = FlightGlobals.ActiveVessel;
+            if (!IsKerbinVessel(vessel)) return "Return to Kerbin";
+            var target = run.parameters.finishTarget;
+            double distance = PlaneRaceRules.DistanceM(target, vessel.latitude, vessel.longitude);
+            if (distance <= target.radiusM) return distance.ToString("F0") + " m · inside finish area";
+            double bearing = PlaneRaceRules.Bearing(target, vessel.latitude, vessel.longitude);
+            return (distance / 1000).ToString("F1") + " km · bearing " + (Math.Round(bearing) % 360).ToString("000") + "°";
+        }
+        private string PlaneBiomeLabel()
+        {
+            var vessel = FlightGlobals.ActiveVessel;
+            var target = run.parameters.finishTarget;
+            return IsKerbinVessel(vessel) && target != null ? "Target biome: " + ScienceUtil.GetExperimentBiome(vessel.mainBody, target.latitudeDeg, target.longitudeDeg) : "Target biome: —";
+        }
         private Rect VabDock()
         {
                 const float width = 390;
@@ -2343,7 +2556,7 @@ namespace Kspsr.KspMod
                 if (editor.launchBtn != null) top = Mathf.Max(top, ButtonBottom(editor.launchBtn.transform));
             }
             if (top <= 0) top = 80; // Only while stock controls are not yet available.
-                return new Rect(Mathf.Max(8, Screen.width - width - 8), top + 6, width, DockRun ? 204 : 178);
+                return new Rect(Mathf.Max(8, Screen.width - width - 8), top + 6, width, DockRun || PlaneRun ? 204 : 178);
         }
         private float ButtonBottom(Transform transform)
         {
@@ -2373,7 +2586,7 @@ namespace Kspsr.KspMod
                 return "GAME  " + Clock(elapsed);
             }
             if (run.gameClockStarted || HasCompletion) return "GAME  " + Clock(run.metrics.inGameElapsedSeconds);
-            return "GAME  starting in VAB";
+            return "GAME  starting in " + RunEditorName;
         }
         private string LaunchGateShortLabel()
         {
@@ -2409,8 +2622,14 @@ namespace Kspsr.KspMod
             if (run.accountLinked) Text("Pilot: " + run.participantLabel);
             if (matchRun) Text(matchWinningClock == "verified" ? "Race: first verified finish" : "Race: " + (matchWinningClock == "game" ? "game time" : "real time"));
             if (matchRun && !string.IsNullOrEmpty(matchLiveStatus)) Text(matchLiveStatus);
-            Text("Seed " + run.parameters.seed + " | Budget " + run.parameters.budgetLimitFunds.ToString("N0") + " | Δv cap " + run.parameters.deltaVLimitMps.ToString("N0") + " m/s");
+            Text("Seed " + run.parameters.seed + " | Budget " + run.parameters.budgetLimitFunds.ToString("N0") + (PlaneRun ? " | Part cap " + run.parameters.partLimit : " | Δv cap " + run.parameters.deltaVLimitMps.ToString("N0") + " m/s"));
             if (DockRun) Text("Target: " + run.parameters.targetTemplateName);
+            if (PlaneRun)
+            {
+                var target = run.parameters.finishTarget;
+                Text(target.name + " (" + target.latitudeDeg.ToString("F3") + "°, " + target.longitudeDeg.ToString("F3") +
+                    "°), " + target.radiusM + " m finish radius. Target terrain and build limits are provisional.");
+            }
             Text("REAL  " + Clock(RealElapsed()));
             Text(GameClockLabel());
             var finished = HasCompletion || run.state == "match-ended" || run.state == "server-error";
@@ -2418,9 +2637,9 @@ namespace Kspsr.KspMod
             if (!finished && checkpoints != null) Text("Checks: " + (checkpoints.LiveOutcome == "pass" ? "passing" : checkpoints.LiveOutcome == "review" ? "review" : checkpoints.LiveOutcome == "missing" ? "missing data" : "pending") +
                 (checkpoints.Enabled && checkpoints.PendingJson != null ? " · retrying" : !checkpoints.Enabled ? " · offline" : ""));
             if (HighLogic.LoadedSceneIsEditor && run.metrics.craftCostFunds > 0)
-                Text("Current build: " + run.metrics.craftCostFunds.ToString("F1") + " Funds | " + run.metrics.craftDeltaVMps.ToString("F1") + " m/s Kerbin sea-level total");
+                Text("Current build: " + run.metrics.craftCostFunds.ToString("F1") + " Funds | " + (PlaneRun ? ((PlaneRaceMetrics)run.metrics).craftPartCount + " parts" : run.metrics.craftDeltaVMps.ToString("F1") + " m/s Kerbin sea-level total"));
             else if (measured || HasCompletion)
-                Text("Launch craft: " + run.metrics.craftCostFunds.ToString("F1") + " Funds | " + run.metrics.craftDeltaVMps.ToString("F1") + " m/s Kerbin sea-level total");
+                Text("Launch craft: " + run.metrics.craftCostFunds.ToString("F1") + " Funds | " + (PlaneRun ? ((PlaneRaceMetrics)run.metrics).craftPartCount + " parts" : run.metrics.craftDeltaVMps.ToString("F1") + " m/s Kerbin sea-level total"));
             if (!finished && HighLogic.LoadedSceneIsEditor) Text("Launch control: " + launchGateMessage);
             else if (!finished && !measured && !launchRecorded) Text("Waiting for stock full-craft delta-v at the launch pad.");
             if (!string.IsNullOrEmpty(run.invalidReason)) Text(run.invalidReason);
@@ -2429,9 +2648,11 @@ namespace Kspsr.KspMod
             {
                 if (run.firstDockMetrics != null)
                     Text("Confirmed size1 target docking at Kerbin: player port " + run.firstDockMetrics.completion.playerPortFlightId + " → target port " + run.firstDockMetrics.completion.targetPortFlightId);
-                else Text(run.metrics.completion.kerbalName + " planted " + run.metrics.completion.flagName + " on Mun");
+                else Text(run.metrics.completion.kerbalName + " planted " + run.metrics.completion.flagName + " on " + FlagBody);
                 Text(run.submission);
-                if (run.serverOfficial && !matchRun) Text("Official result saved to the leaderboard.");
+                if (run.serverOfficial && !matchRun && !run.serverLocalOnly) Text("Official result recorded. The online board shows your three fastest finishes.");
+                if (run.personalSaved) Text("Finish saved to Personal Runs on this computer.");
+                else if (GUILayout.Button("Save finish to Personal Runs")) SavePersonalFinish();
                 if (GUILayout.Button("Download completed run data")) ExportRunData(false);
                 GUI.enabled = !busy;
                 if (pendingReport && GUILayout.Button("Submit / retry run report")) StartCoroutine(Submit());
@@ -2449,9 +2670,9 @@ namespace Kspsr.KspMod
                 if (matchRun && matchWinningClock == "verified") Text("Equal verification times use game time, Δv, then cost.");
             }
             if (pendingReport) Text("Server confirmation pending. Leaving or restarting stops retries. An in-flight report may still arrive.");
-            else if (finished) Text("Return to close the temporary save, or keep it as a Sandbox. Saved results stay on the server.");
+            else if (finished) Text("Return to close the temporary save, or keep it as a Sandbox.");
             else if (matchRun) Text("A forfeit gives your opponent the win.");
-            else Text(run.offline ? "Restart this seed for a fresh blank VAB."
+            else Text(run.offline ? "Restart this seed for a fresh blank " + RunEditorName + "."
                 : "A new official attempt ends this attempt and draws a random seed.");
             if (!run.retained)
             {
@@ -2501,7 +2722,7 @@ namespace Kspsr.KspMod
             }
             GUILayout.EndScrollView();
             if (GUILayout.Button("Hide panel")) visible = false;
-            if (!HighLogic.LoadedSceneIsEditor || EditorDriver.editorFacility != EditorFacility.VAB)
+            if (!HighLogic.LoadedSceneIsEditor || EditorDriver.editorFacility != RunEditor)
                 GUI.DragWindow(new Rect(0, 0, window.width, 25));
         }
         private static string Clock(double seconds) { return DisplayTime.Format(seconds); }
@@ -2515,9 +2736,13 @@ namespace Kspsr.KspMod
         }
         public void OnDestroy()
         {
+            if (planeFinishWaypoint != null)
+            {
+                ScenarioCustomWaypoints.RemoveWaypoint(planeFinishWaypoint);
+                planeFinishWaypoint = null;
+            }
             CancelSubmission("Submission stopped because KSP/controller closed.");
             frozenSubmission = null;
-            currentAttempt = null;
             if (Instance != this) return;
             SetEditorLock(false);
             ReleaseDockTargetProtection();
@@ -2540,6 +2765,7 @@ namespace Kspsr.KspMod
             GameEvents.onDeltaVAppAtmosphereChanged.Remove(OnDeltaVAtmosphereChanged);
             GameEvents.onGameSceneLoadRequested.Remove(OnSceneRequested);
             if (Running) Invalidate("Game session ended; start a new run.");
+            currentAttempt = null;
             if (client != null) client.Dispose();
             Instance = null;
         }

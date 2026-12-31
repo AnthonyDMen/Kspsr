@@ -19,6 +19,12 @@ namespace Kspsr.KspMod
         private Challenge selected;
         private Leaderboard board;
         private bool multiplayer, fetchingStandings;
+        private bool showPersonalResults;
+        private bool keepPersonalResults = true;
+        private System.Collections.Generic.List<PersonalResult> personalResults;
+        private int personalPage;
+        internal bool KeepPersonalResults => keepPersonalResults;
+        internal void RefreshPersonalResults() { personalResults = null; }
         private float nextStandings;
         private MatchStanding[] standings;
         private string standingsError;
@@ -27,6 +33,7 @@ namespace Kspsr.KspMod
         private RunRecord expandedRun;
         private string connection = "Not connected";
         private string message = "";
+        private bool confirmActiveSoloDiscard;
         private string leaderboardError = "";
         private string setupError = "";
         private string seedText = "";
@@ -96,6 +103,7 @@ namespace Kspsr.KspMod
                     apiUrl = new UriBuilder(scheme, host, port).Uri.GetLeftPart(UriPartial.Authority);
                     onlineMode = string.Equals(config.GetValue("mode"), "online", StringComparison.Ordinal);
                     participant = config.GetValue("participantLabel") ?? participant;
+                    keepPersonalResults = !string.Equals(config.GetValue("keepPersonalResults"), "false", StringComparison.OrdinalIgnoreCase);
                     if (File.Exists(tokenPath)) savedPilot = config.GetValue("savedPilot") ?? "";
                     preferredChallengeId = config.GetValue("challengeId") ?? "";
                     var versionText = config.GetValue("challengeVersion");
@@ -362,6 +370,7 @@ namespace Kspsr.KspMod
                     if (GUILayout.Toggle(chosen, challenge.displayName, theme.Choice, GUILayout.Height(46)) && !chosen)
                     {
                         multiplayer = false;
+                        personalPage = 0;
                         StartCoroutine(Select(challenge));
                     }
                 }
@@ -373,6 +382,7 @@ namespace Kspsr.KspMod
             }
             scroll = GUILayout.BeginScrollView(scroll, GUILayout.Height(398));
             if (message.Length > 0) Text(message);
+            if (tab == 0) DrawActiveSoloRecovery();
             if (tab == 3) DrawSettings();
             else if (ShowingStandings) DrawStandings();
             else if (tab == 2) DrawHeadToHead();
@@ -449,14 +459,22 @@ namespace Kspsr.KspMod
                 Text(presentation.timing);
             }
             if (!SupportedChallenge) { Text("This build cannot start this challenge."); return; }
-            if (onlineMode) Text("The server draws a seed when you start. Your budget and delta-v limits appear in the VAB.");
+            if (onlineMode) Text(selected.id == PlaneRaceRules.Id
+                ? "The server draws a seed when you start. Your budget and part limit appear in the SPH."
+                : "The server draws a seed when you start. Your budget and delta-v limits appear in the VAB.");
             else DrawPracticeSeed(selected.id == "first-dock");
+            var keep = GUILayout.Toggle(keepPersonalResults, "Save my finishes to Personal Runs on this computer");
+            if (keep != keepPersonalResults)
+            {
+                keepPersonalResults = keep;
+                SaveParticipant();
+            }
             var controller = ChallengeRunController.Instance;
             if (controller == null) Text("Challenge controller is not ready.");
             else if (controller.HasRun) Text("Finish or abandon the current run before starting another.");
         }
 
-        private bool SupportedChallenge { get { return selected.id == "mun-flag" || selected.id == "first-dock"; } }
+        private bool SupportedChallenge { get { return selected.id == "mun-flag" || selected.id == "first-dock" || selected.id == PlaneRaceRules.Id; } }
 
         private void DrawStart()
         {
@@ -477,6 +495,38 @@ namespace Kspsr.KspMod
                 }
             }
             GUI.enabled = true;
+        }
+
+        private void DrawActiveSoloRecovery()
+        {
+            var controller = ChallengeRunController.Instance;
+            if (onlineMode && connectedAccount != null && controller != null && !controller.HasRun &&
+                message.IndexOf("This pilot already has an active run", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                if (!confirmActiveSoloDiscard && GUILayout.Button("Discard previous active solo attempt")) confirmActiveSoloDiscard = true;
+                if (confirmActiveSoloDiscard)
+                {
+                    Text("Discard your active solo attempt, including one running on another device?");
+                    if (GUILayout.Button("Confirm discard active solo attempt")) StartCoroutine(DiscardActiveSolo());
+                    if (GUILayout.Button("Keep active attempt")) confirmActiveSoloDiscard = false;
+                }
+            }
+        }
+
+        private IEnumerator DiscardActiveSolo()
+        {
+            if (busy || client == null || ChallengeRunController.Instance == null || ChallengeRunController.Instance.HasRun) yield break;
+            busy = true;
+            ApiReply<DiscardActiveSoloReply> reply = null;
+            try
+            {
+                yield return client.DiscardActiveSolo(value => reply = value);
+                confirmActiveSoloDiscard = false;
+                message = reply != null && reply.Success
+                    ? (reply.Value.discarded ? "Previous solo attempt discarded. You can start a new run." : "No active solo attempt found. An active match may still need to be finished or forfeited.")
+                    : (reply == null ? "Discard request interrupted; try again." : reply.Error);
+            }
+            finally { busy = false; }
         }
 
         private void DrawPracticeSeed(bool docking)
@@ -504,7 +554,12 @@ namespace Kspsr.KspMod
                 GUILayout.FlexibleSpace();
                 Text("Budget  " + parameters.budgetLimitFunds.ToString("N0") + " Funds (" + parameters.budgetTier + ")");
                 GUILayout.FlexibleSpace();
-                Text("Sea-level Δv  " + parameters.deltaVLimitMps.ToString("N0") + " m/s");
+                if (parameters.challengeId == PlaneRaceRules.Id)
+                {
+                    Text("Part cap  " + parameters.partLimit);
+                    Text(parameters.finishTarget.name + " · " + parameters.finishTarget.radiusM + " m finish radius · provisional terrain");
+                }
+                else Text("Sea-level Δv  " + parameters.deltaVLimitMps.ToString("N0") + " m/s");
                 GUILayout.EndHorizontal();
                 if (docking)
                 {
@@ -541,6 +596,7 @@ namespace Kspsr.KspMod
                 var config = File.Exists(settingsPath) ? ConfigNode.Load(settingsPath) : new ConfigNode("KSPSR");
                 if (config == null) config = new ConfigNode("KSPSR");
                 config.SetValue("participantLabel", (participant ?? "").Trim(), true);
+                config.SetValue("keepPersonalResults", keepPersonalResults ? "true" : "false", true);
                 config.Save(settingsPath);
             }
             catch (Exception exception) { message = "Pilot label could not be saved locally: " + exception.Message; }
@@ -611,13 +667,21 @@ namespace Kspsr.KspMod
 
         private void DrawLeaderboard()
         {
+            var view = GUILayout.Toolbar(showPersonalResults ? 1 : 0, new[] { "Online", "Personal Runs" });
+            if ((view == 1) != showPersonalResults)
+            {
+                showPersonalResults = view == 1;
+                personalPage = 0;
+                RefreshPersonalResults();
+            }
+            if (showPersonalResults) { DrawPersonalResults(); return; }
             if (!onlineMode) { DrawConnect("Connect your pilot account to view online runs."); return; }
-            Text("Completed runs · Newest first");
+            Text(board?.ordering == "submittedAtDescending" ? "Completed runs · Newest first" : "Three fastest official finishes per pilot");
             if (leaderboardError.Length > 0) Text(leaderboardError + " Use Refresh to retry.");
             else if (board == null) Text(busy ? "Loading submissions…" : "Submissions are unavailable. Use Refresh to retry.");
             else
             {
-                if (board.ordering != "submittedAtDescending") Text("Unsupported submission ordering.");
+                if (board.ordering != "submittedAtDescending" && board.ordering != "realElapsedAscending") Text("Unsupported submission ordering.");
                 else if (board.items == null || board.items.Length == 0) Text("No completed runs submitted yet. A run appears after completing this challenge and submitting its report.");
                 else foreach (var run in board.items)
                 {
@@ -642,7 +706,9 @@ namespace Kspsr.KspMod
                         var cap = metrics.setup == null ? metrics.deltaVLimitMps : metrics.setup.deltaVLimitMps;
                         var budget = metrics.setup == null ? metrics.budgetLimitFunds : metrics.setup.budgetLimitFunds;
                         var tier = metrics.setup == null ? metrics.budgetTier : metrics.setup.budgetTier;
-                        Text("Sea-level Δv " + metrics.craftDeltaVMps.ToString("F0") + " / " + cap.ToString("F0") + " m/s | Cost " + metrics.craftCostFunds.ToString("F0") + " / " + budget.ToString("F0") + " Funds (" + tier + ")");
+                        if (selected.id == PlaneRaceRules.Id)
+                            Text(metrics.craftPartCount + " / " + metrics.partLimit + " parts | Cost " + metrics.craftCostFunds.ToString("F0") + " / " + budget.ToString("F0") + " Funds");
+                        else Text("Sea-level Δv " + metrics.craftDeltaVMps.ToString("F0") + " / " + cap.ToString("F0") + " m/s | Cost " + metrics.craftCostFunds.ToString("F0") + " / " + budget.ToString("F0") + " Funds (" + tier + ")");
                         if (metrics.completion != null)
                             Text(metrics.completion.@event == "docked"
                                 ? "Docked at Kerbin | Player port " + metrics.completion.playerPortFlightId + " | Target port " + metrics.completion.targetPortFlightId
@@ -652,6 +718,31 @@ namespace Kspsr.KspMod
                     GUILayout.EndVertical();
                 }
             }
+        }
+
+        private void DrawPersonalResults()
+        {
+            if (personalResults == null) personalResults = PersonalRuns.Read();
+            Text("Finishes saved on this computer · Fastest real time first");
+            var results = personalResults.FindAll(item => item.challengeId == selected.id);
+            if (results.Count == 0) { Text("No personal finishes saved for this challenge."); return; }
+            const int pageSize = 15;
+            personalPage = Math.Min(personalPage, (results.Count - 1) / pageSize);
+            for (int i = personalPage * pageSize; i < Math.Min(results.Count, (personalPage + 1) * pageSize); i++)
+            {
+                var item = results[i];
+                GUILayout.BeginVertical(GUI.skin.box);
+                Text(item.pilot + " · " + (item.official ? "Official · server-checked" : item.mode) + " · Seed " + item.seed);
+                Text("Real " + DisplayTime.Format(item.realSeconds) + " | Game " + DisplayTime.Format(item.gameSeconds));
+                GUILayout.EndVertical();
+            }
+            GUILayout.BeginHorizontal();
+            GUI.enabled = personalPage > 0;
+            if (GUILayout.Button("Previous")) personalPage--;
+            GUI.enabled = (personalPage + 1) * pageSize < results.Count;
+            if (GUILayout.Button("Next")) personalPage++;
+            GUI.enabled = true;
+            GUILayout.EndHorizontal();
         }
 
         private void DrawHeadToHead()
@@ -706,15 +797,19 @@ namespace Kspsr.KspMod
             Text("Challenge: " + (matchChallenge?.displayName ?? match.challengeId) + " | Seed " + match.seed);
             Text("Ties: game time, Δv, then cost.");
             if (match.parameters != null)
-                Text("Budget " + match.parameters.budgetLimitFunds.ToString("N0") + " Funds | Sea-level Δv cap " + match.parameters.deltaVLimitMps.ToString("N0") + " m/s");
+                Text("Budget " + match.parameters.budgetLimitFunds.ToString("N0") + " Funds" +
+                    (match.challengeId == PlaneRaceRules.Id ? " | Part cap " + match.parameters.partLimit + " | " + match.parameters.finishTarget.name :
+                    " | Sea-level Δv cap " + match.parameters.deltaVLimitMps.ToString("N0") + " m/s"));
             Text("Match status: " + match.status);
             if (match.status == "countdown" && !string.IsNullOrEmpty(match.startAtUtc)) Text("Start scheduled: " + match.startAtUtc + " (server UTC)");
             if (match.players != null) foreach (var player in match.players)
                 if (player != null && player.account != null)
                 {
                     Text(player.account.username + " — " + (player.ready ? "ready" : "not ready") + " | " + (player.resultStatus ?? "pending"));
-                    if (player.inGameElapsedSeconds.HasValue && player.launchDeltaVMps.HasValue && player.craftCostFunds.HasValue)
-                        Text("Game " + DisplayTime.Format(player.inGameElapsedSeconds.Value) + " | Δv " + player.launchDeltaVMps.Value.ToString("F1") + " m/s | " + player.craftCostFunds.Value.ToString("F1") + " Funds");
+                    if (player.inGameElapsedSeconds.HasValue && player.craftCostFunds.HasValue)
+                        Text("Game " + DisplayTime.Format(player.inGameElapsedSeconds.Value) +
+                            (player.launchDeltaVMps.HasValue ? " | Δv " + player.launchDeltaVMps.Value.ToString("F1") + " m/s" : "") +
+                            " | " + player.craftCostFunds.Value.ToString("F1") + " Funds");
                 }
             if (!string.IsNullOrEmpty(match.outcome)) Text("Result: " + match.outcome);
             GUILayout.BeginHorizontal();

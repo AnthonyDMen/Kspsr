@@ -8,7 +8,7 @@ namespace Kspsr.KspMod
     // Mirrors the stock EditorPartListFilter pattern used by KSP editor mods.
     // This hides expansion and non-Squad parts from the selectable VAB list;
     // launch-side validation remains as a fallback for injected craft.
-    [KSPAddon(KSPAddon.Startup.EditorVAB, false)]
+    [KSPAddon(KSPAddon.Startup.EditorAny, false)]
     public sealed class ChallengePartFilter : MonoBehaviour
     {
         private const string FilterId = "KSPSR_Base_Game_Only";
@@ -20,11 +20,11 @@ namespace Kspsr.KspMod
             var controller = ChallengeRunController.Instance;
             if (controller == null || !controller.IsChallengeSaveActive) yield break;
 
-            filter = new EditorPartListFilter<AvailablePart>(FilterId, IsBaseGamePart,
-                "Only base-game parts are available in this timed challenge.");
+            filter = new EditorPartListFilter<AvailablePart>(FilterId, part => controller.PlaneRun ? PlaneRaceRules.Allows(part) : IsBaseGamePart(part),
+                controller.PlaneRun ? "Only eligible base-game plane parts are available." : "Only base-game parts are available in this timed challenge.");
             EditorPartList.Instance.ExcludeFilters.AddFilter(filter);
             EditorPartList.Instance.Refresh();
-            Debug.Log("[KSPSR] Applied base-game-only VAB parts filter.");
+            Debug.Log("[KSPSR] Applied challenge editor parts filter.");
         }
 
         private static bool IsBaseGamePart(AvailablePart part)
