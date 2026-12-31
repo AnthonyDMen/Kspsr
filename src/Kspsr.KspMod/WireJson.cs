@@ -36,6 +36,8 @@ namespace Kspsr.KspMod
             }
             var board = value as Leaderboard;
             if (board != null && board.items == null) throw new FormatException("Leaderboard must contain an items array.");
+            if (value is DiscardActiveSoloReply && !((Hashtable)decoded).ContainsKey("discarded"))
+                throw new FormatException("Solo recovery response is missing its result.");
             return value;
         }
 
@@ -110,11 +112,11 @@ namespace Kspsr.KspMod
 
         private static void ValidateParameters(ChallengeParameters value, Hashtable source)
         {
-            var required = new[] { "challengeId", "challengeVersion", "seed", "deltaVLimitMps", "budgetTier", "budgetLimitFunds", "initialUniversalTime" };
+            var required = new[] { "challengeId", "challengeVersion", "seed", "budgetTier", "budgetLimitFunds", "initialUniversalTime" };
             foreach (var field in required)
                 if (!source.ContainsKey(field)) throw new FormatException("Challenge parameters are missing " + field + "; refresh the current API.");
             if (value.seed < 0 || value.challengeVersion < 1 || string.IsNullOrWhiteSpace(value.challengeId) ||
-                value.deltaVLimitMps <= 0 || value.budgetLimitFunds <= 0 || string.IsNullOrWhiteSpace(value.budgetTier) || value.initialUniversalTime < 0)
+                (value.challengeId == PlaneRaceRules.Id ? !PlaneRaceRules.ParametersValid(value) : !source.ContainsKey("deltaVLimitMps") || value.deltaVLimitMps <= 0) || value.budgetLimitFunds <= 0 || string.IsNullOrWhiteSpace(value.budgetTier) || value.initialUniversalTime < 0)
                 throw new FormatException("Challenge parameters have invalid seeded limits or initial universal time.");
             if (value.challengeId == "first-dock")
             {

@@ -44,6 +44,7 @@ namespace Kspsr.KspMod
     [Serializable] public sealed class AccountIdentity { public string userId; public string username; }
     [Serializable] public sealed class DiscardAttemptRequest { public string credential; }
     [Serializable] public sealed class DiscardAttemptReply { public string attemptId; public string runId; public string status; public string discardedAtUtc; public string acceptedRunId; public string matchId; }
+    [Serializable] public sealed class DiscardActiveSoloReply { public bool discarded; }
     [Serializable] public sealed class ServerRunDecision { public string policyVersion; public string status; public string scope; public string reason; }
     [Serializable] public sealed class RunAssessment { public ServerRunDecision serverDecision; }
     [Serializable] public sealed class RunValidation { public string runId; public RunAssessment attemptAssessment; }
@@ -179,6 +180,7 @@ namespace Kspsr.KspMod
         public string participantLabel;
         public string status;
         public bool official;
+        public bool localOnly;
         public string submittedAt;
         public ServerRunDecision serverDecision;
         public LeaderboardMetrics metrics;
@@ -241,8 +243,18 @@ namespace Kspsr.KspMod
         public double targetEpochUniversalTime;
         public string dockingPartName;
         public string dockingNodeType;
+        public int partLimit;
+        public PlaneRaceTarget finishTarget;
     }
-    [Serializable] public sealed class MunFlagMetrics
+    [Serializable] public sealed class PlaneRaceTarget
+    {
+        public string id;
+        public string name;
+        public double latitudeDeg;
+        public double longitudeDeg;
+        public int radiusM;
+    }
+    [Serializable] public class MunFlagMetrics
     {
         public int schemaVersion = 1;
         public int seed;
@@ -261,6 +273,14 @@ namespace Kspsr.KspMod
         public FlagCompletion completion;
         public string partsProfile = "base-game-only";
         public bool prebuiltCraftUsed;
+    }
+    [Serializable] public sealed class PlaneRaceMetrics : MunFlagMetrics
+    {
+        public int partLimit;
+        public PlaneRaceTarget finishTarget;
+        public int craftPartCount;
+        public double flagLatitudeDeg;
+        public double flagLongitudeDeg;
     }
     [Serializable] public sealed class FlagCompletion
     {
@@ -319,6 +339,9 @@ namespace Kspsr.KspMod
         public double budgetLimitFunds;
         public string budgetTier;
         public ChallengeParameters setup;
+        public int partLimit;
+        public int craftPartCount;
+        public PlaneRaceTarget finishTarget;
         public CompletionDetails completion;
     }
     [Serializable] public sealed class CompletionDetails

@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net472</TargetFramework><LangVersion>7.3</LangVersion></PropertyGroup>
+  <ItemGroup>
+    <Reference Include="System.Security" />
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net472" Version="1.0.3" PrivateAssets="all" />
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
+    <Compile Include="../../src/Kspsr.KspMod/DiscardOutbox.cs" Link="DiscardOutbox.cs" />
+    <Compile Include="../../src/Kspsr.KspMod/OnlineSettings.cs" Link="OnlineSettings.cs" />
+  </ItemGroup>
+</Project>

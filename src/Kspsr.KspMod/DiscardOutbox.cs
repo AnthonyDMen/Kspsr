@@ -28,6 +28,36 @@ namespace Kspsr.KspMod
             if (Path.GetFileName(path) != value.attemptId + ".json") throw new IOException("Discard file does not match the attempt.");
             return value;
         }
+        // Move a durable solo-attempt receipt into the retry outbox on startup.
+        // Save first: an interruption must never lose the only discard capability.
+        internal static void Recover(string activeDirectory, string pendingDirectory)
+        {
+            if (!Directory.Exists(activeDirectory)) return;
+            if ((File.GetAttributes(activeDirectory) & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("Recovery directory must not be a symbolic link.");
+            foreach (var path in Directory.GetFiles(activeDirectory, "*.json"))
+            {
+                try
+                {
+                    var pending = Load(activeDirectory, path);
+                    Save(pendingDirectory, pending);
+                    File.Delete(path);
+                }
+                catch (Exception error) when (error is IOException || error is UnauthorizedAccessException || error is FormatException || error is ArgumentException)
+                {
+                    // Preserve a bad/unwritable receipt without blocking the rest.
+                    UnityEngine.Debug.LogWarning("[KSPSR] A solo recovery record was preserved: " + error.GetType().Name);
+                }
+            }
+        }
+        internal static void Forget(string directory, string attemptId)
+        {
+            Guid id;
+            if (!Guid.TryParseExact(attemptId, "D", out id) || id == Guid.Empty)
+                throw new FormatException("Invalid attempt identity.");
+            var path = Path.Combine(directory, attemptId + ".json");
+            if (File.Exists(path)) File.Delete(path);
+        }
         private static void Validate(PendingDiscard value)
         {
             Guid attempt, run; string normalized;

@@ -143,6 +143,8 @@ namespace Kspsr.KspMod
         { return Send("POST", "/api/v1/attempts/" + Uri.EscapeDataString(attemptId) + "/checkpoints", frozenJson, done); }
         internal IEnumerator DiscardAttempt(string attemptId, string credential, Action<ApiReply<DiscardAttemptReply>> done)
         { return Send("POST", "/api/v1/attempts/" + Uri.EscapeDataString(attemptId) + "/discard", WireJson.ToJson(new DiscardAttemptRequest { credential = credential }), done); }
+        internal IEnumerator DiscardActiveSolo(Action<ApiReply<DiscardActiveSoloReply>> done)
+        { return Send("POST", "/api/v1/attempts/active/discard", "{}", done, true); }
         internal IEnumerator IntegrityChallenge(string attemptId, string credential, Action<ApiReply<IntegrityChallengeReply>> done)
         { return Send("POST", "/api/v1/attempts/" + Uri.EscapeDataString(attemptId) + "/integrity/challenge", WireJson.ToJson(new IntegrityChallengeRequest { credential = credential }), done); }
         internal IEnumerator IntegrityRespond(string attemptId, string challengeId, string frozenJson, Action<ApiReply<IntegrityReceipt>> done)

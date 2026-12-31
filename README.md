@@ -1,6 +1,6 @@
 # KSPSR
 
-KSPSR is a Kerbal Space Program 1 mod for timed challenges. Plant a flag on the Mun or dock with a target in Kerbin orbit. Practice offline, run an official Solo attempt, or race another pilot in Head to Head on the same seed. You need your own copy of KSP.
+KSPSR is a Kerbal Space Program 1 mod for timed challenges. Plant a flag on the Mun, dock with a target in Kerbin orbit, or fly a stock plane to a seeded finish area on Kerbin. Practice offline, run an official Solo attempt, or race another pilot in Head to Head on the same seed. You need your own copy of KSP.
 
 [Official website and leaderboards](https://kspsr.com/) · [About, showcase, and updates](https://kspsr.com/about.html) · [Install guide](https://kspsr.com/download.html)
 
@@ -14,11 +14,11 @@ Use the manual ZIP from the [latest GitHub release](https://github.com/AnthonyDM
 - [Linux launcher](https://github.com/AnthonyDMen/Kspsr/releases/latest/download/kspsr-launcher-linux.zip) requires Python 3 with Tk.
 - [Windows launcher](https://github.com/AnthonyDMen/Kspsr/releases/latest/download/kspsr-launcher-windows.zip) includes a standalone executable.
 
-Open **Timed Challenges** from the main menu or Space Center. Select a challenge, then **Preview Practice Limits** to see the budget and delta-v cap before starting. For official runs and Head to Head, connect your pilot token in **Settings**. Offline Practice displays the last connected pilot name while the account is saved. Forgetting the account restores the local pilot name.
+Open **Timed Challenges** from the main menu or Space Center. Select a challenge, then **Preview Practice Limits** to see the seeded build limits before starting. For official runs and Head to Head, connect your pilot token in **Settings**. Offline Practice displays the last connected pilot name while the account is saved. Forgetting the account restores the local pilot name.
 
 Official solo runs require the Steam build of KSP 1.12.5.3190 on Windows or Linux with KSPSR as the only mod. Stock DLC can stay installed. Head to Head uses a separate integrity baseline for each platform. Both platforms support offline practice.
 
-During a run, **Download run data** saves a JSON snapshot in `KSPSR Run Exports` inside the KSP folder. **Stop and download run data** exports and exits the attempt. For an active head-to-head round, choose the forfeit-and-download option in the forfeit confirmation. After a finish, **Download completed run data** saves a copy while normal online submission continues. Server-accepted official solo finishes appear on the web leaderboard. Exports include run IDs, seed, timing, and available evidence. The game and account tokens stay private.
+During a run, **Download run data** saves a JSON snapshot in `KSPSR Run Exports` inside the KSP folder. **Stop and download run data** exports and exits the attempt. For an active head-to-head round, choose the forfeit-and-download option in the forfeit confirmation. After a finish, **Download completed run data** saves a copy while normal online submission continues. The web leaderboard shows each pilot’s three fastest official solo finishes per challenge. Use **Settings** to choose whether to save finishes automatically to **Personal Runs** on this computer, or save an individual finish from the results screen. Exports include run IDs, seed, timing, and available evidence. The game and account tokens stay private.
 
 ## Build
 
