@@ -13,4 +13,4 @@ You need your own installed KSP 1.12.5.
 
 For a LAN playtest, download the LAN ZIP from the test server and use Install LAN ZIP. This installs the certificate pin for that server.
 
-The KSPSR instance and its saves are separate from your original installation. Updating the mod preserves its in-game settings and account token. Close the KSPSR game before updating. This test launcher does not download KSP or automatically install third-party mods. If a later KSPSR release requires other dependencies, they need an explicit supported package format before the launcher can manage them.
+New KSPSR instances copy the base game without DLC or other mods. The KSPSR instance and its saves are separate from your original installation. Updating the mod preserves its in-game settings and account token. Close the KSPSR game before updating. This test launcher does not download KSP or automatically install third-party mods. If a later KSPSR release requires other dependencies, they need an explicit supported package format before the launcher can manage them.

@@ -16,7 +16,7 @@ namespace Kspsr.KspMod
         private const string Prefix = "KSPSR-Mun-";
         private const string DockPrefix = "KSPSR-Dock-";
         private const string Marker = "kspsr-run.json";
-        public const string ClientVersion = "kspsr-dev-clean-install-v1";
+        public const string ClientVersion = "kspsr-dev-vanilla-only-v1";
         private LocalRun run;
         private DockCandidate dockCandidate;
         private sealed class DockCandidate

@@ -4,13 +4,14 @@ KSPSR is a Kerbal Space Program 1 mod for timed challenges. Plant a flag on the 
 
 [Official website and leaderboards](https://kspsr.com/) · [About, showcase, and updates](https://kspsr.com/about.html) · [Install guide](https://kspsr.com/download.html)
 
-Season 0 pilot accounts are invite-only. Join the [KSPSR Discord](https://discord.gg/5pmZSAfqST) and ask for an invite in **#general**. Offline practice is open to everyone.
+Season 0 is a public test with no scheduled end date (TBD). Pilot accounts are invite-only. Join the [KSPSR Discord](https://discord.gg/5pmZSAfqST) and ask for an invite in **#general**. Offline practice is open to everyone.
 
 ## Downloads
 
-Use the manual ZIP from the [latest GitHub release](https://github.com/AnthonyDMen/Kspsr/releases/latest). CKAN and CurseForge listings are planned. The optional launchers can set up a separate copy of KSP for KSPSR.
+Use the manual ZIP from the [latest GitHub release](https://github.com/AnthonyDMen/Kspsr/releases/latest). A CKAN listing is in preparation. The optional launchers can set up a separate copy of KSP for KSPSR.
 
 - [Manual mod ZIP](https://github.com/AnthonyDMen/Kspsr/releases/latest/download/kspsr-mod.zip). Extract it and copy `GameData/KSPSR` into a clean KSP 1.12.5 game’s `GameData` folder. Launch that copy of KSP and select **Timed Challenges** below **Start Game**.
+- **CKAN (pending catalog listing):** Use **File → Manage game instances → New game instance → Clone Instance** with a clean KSP 1.12.5 installation. Use a full copy of the base game without DLC, leave stock file sharing disabled, and install only KSPSR into the new instance when the listing is available. Keep the original instance for your other mods.
 - [Linux launcher](https://github.com/AnthonyDMen/Kspsr/releases/latest/download/kspsr-launcher-linux.zip) requires Python 3 with Tk.
 - [Windows launcher](https://github.com/AnthonyDMen/Kspsr/releases/latest/download/kspsr-launcher-windows.zip) includes a standalone executable.
 
@@ -18,7 +19,7 @@ Open **Timed Challenges** from the main menu or Space Center. Select a challenge
 
 In **Leaderboard**, select a challenge and choose **My Runs** to combine practice finishes for your local pilot label with saved results for your account and its ranked finishes. The server returns up to three finishes per pilot in the fastest 100. A matching run ID appears once with the ranked time. **Local Archive** lists all pilots saved on this installation. Dates use the computer’s local time.
 
-Official solo runs require the Steam build of KSP 1.12.5.3190 on Windows or Linux with KSPSR as the only mod. Stock DLC can stay installed. Head to Head uses a separate integrity baseline for each platform. Both platforms support offline practice.
+Official solo runs require the Steam build of KSP 1.12.5.3190 on Windows or Linux with KSPSR as the only mod. Official runs use base-game parts only. DLC must be absent from the KSPSR instance. Head to Head uses a separate integrity baseline for each platform. Both platforms support offline practice.
 
 During a run, **Download run data** saves a JSON snapshot in `KSPSR Run Exports` inside the KSP folder. **Stop and download run data** exports and exits the attempt. For an active head-to-head round, choose the forfeit-and-download option in the forfeit confirmation. After a finish, **Download completed run data** saves a copy while normal online submission continues. The web leaderboard shows each pilot’s three fastest official solo finishes per challenge. Use the challenge screen to choose whether to save finishes automatically to **Local Archive** on this computer, or save an individual finish from the results screen. Exports include run IDs, seed, timing, and available evidence. The game and account tokens stay private.
 

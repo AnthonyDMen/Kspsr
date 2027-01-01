@@ -1,0 +1,13 @@
+spec_version: v1.4
+identifier: KSPSR
+name: KSPSR
+abstract: Timed speedrunning challenges for Kerbal Space Program 1, with offline practice, official Solo, and Head to Head.
+license: MIT
+$kref: '#/ckan/github/AnthonyDMen/Kspsr/asset_match/^kspsr-mod[.]zip$'
+ksp_version: '1.12.5'
+resources:
+  homepage: https://kspsr.com/
+  manual: https://kspsr.com/download.html
+install:
+  - file: GameData/KSPSR
+    install_to: GameData

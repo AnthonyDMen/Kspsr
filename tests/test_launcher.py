@@ -41,7 +41,7 @@ class LauncherChecks(unittest.TestCase):
     def test_isolated_copy_and_update_preserves_player_data(self):
         launcher.create_instance(self.source, self.target)
         self.assertTrue((self.target / 'GameData/Squad/stock.cfg').exists())
-        self.assertTrue((self.target / 'GameData/SquadExpansion').exists())
+        self.assertFalse((self.target / 'GameData/SquadExpansion').exists())
         self.assertFalse((self.target / 'saves/private.sfs').exists())
         self.assertFalse((self.target / 'GameData/OtherMod').exists())
         data = self.target / 'GameData/KSPSR/PluginData'; data.mkdir(parents=True)

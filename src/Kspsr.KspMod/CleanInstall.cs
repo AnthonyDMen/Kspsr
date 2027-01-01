@@ -11,12 +11,9 @@ namespace Kspsr.KspMod
         // Sorted relative path + NUL + SHA-256 + LF records for stock .cfg/.dll files
         // from Steam KSP 1.12.5.3190. Windows depot 220204, manifest
         // 895421221909357680, ships configs with different line endings.
-        // Steam uses the same expansion depots on both platforms.
         private const string LinuxStock = "da6152c992c45ad1bcacae914f6f4eab082ad11395a2baab19ee8a585dc72585";
         private const string WindowsStock = "bc0eac2801b279a352e9dde33ad459a6f78643b0eb7bccb956863c9ac441e389";
-        private const string MakingHistory = "9e4b6c0ff6fa91f35e64ac432bb162e1ca196996460bcdcd40312ff6c916afde";
-        private const string BreakingGround = "e1e08babb23e86aa45b0ae4d39c29f6af8bdd726d565abcfd8a4990cb4d04565";
-        private const string CleanCopy = "Use a clean KSP copy with KSPSR only, then restart KSP. Offline practice is available.";
+        private const string CleanCopy = "Use a clean KSP copy with KSPSR only and no DLC, then restart KSP. Offline practice is available.";
 
         internal static string CheckGameData(string root, bool windows)
         {
@@ -27,7 +24,9 @@ namespace Kspsr.KspMod
                 foreach (var entry in Directory.EnumerateFileSystemEntries(gameData))
                 {
                     var name = Path.GetFileName(entry);
-                    if (name != "Squad" && name != "SquadExpansion" && name != "KSPSR")
+                    if (name == "SquadExpansion")
+                        return "Official runs blocked by installed DLC. " + CleanCopy;
+                    if (name != "Squad" && name != "KSPSR")
                         return "Official runs blocked by extra GameData entry: " + name + ". " + CleanCopy;
                     RequireDirectory(entry);
                 }
@@ -38,18 +37,6 @@ namespace Kspsr.KspMod
                     if (Fingerprint(Path.Combine(gameData, "Squad"), sha) != expectedStock)
                         return "Official runs blocked: stock Squad configs or plugins differ from the supported " +
                             (windows ? "Windows" : "Linux") + " Steam install. " + CleanCopy;
-
-                    var expansions = Path.Combine(gameData, "SquadExpansion");
-                    if (Directory.Exists(expansions))
-                    {
-                        foreach (var entry in Directory.EnumerateFileSystemEntries(expansions))
-                        {
-                            var name = Path.GetFileName(entry);
-                            var expected = name == "MakingHistory" ? MakingHistory : name == "Serenity" ? BreakingGround : null;
-                            if (expected == null || Fingerprint(entry, sha) != expected)
-                                return "Official runs blocked: stock expansion configs or plugins differ in " + name + ". " + CleanCopy;
-                        }
-                    }
                 }
 
                 var kspsr = Path.Combine(gameData, "KSPSR");

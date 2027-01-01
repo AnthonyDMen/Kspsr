@@ -97,7 +97,7 @@ def create_instance(source, destination):
         if str(relative) == '.':
             return [name for name in names if name in EXCLUDED_ROOT or name.startswith('KSP_Data.steam-link-backup')]
         if relative == Path('GameData'):
-            return [name for name in names if name not in ('Squad', 'SquadExpansion')]
+            return [name for name in names if name != 'Squad']
         return []
     # Create a sibling staging directory on the same filesystem; leave existing data alone.
     stage = Path(tempfile.mkdtemp(prefix='.kspsr-setup-', dir=str(parent)))
