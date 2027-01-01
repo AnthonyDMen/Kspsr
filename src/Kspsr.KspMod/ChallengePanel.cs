@@ -19,7 +19,9 @@ namespace Kspsr.KspMod
         private Challenge selected;
         private Leaderboard board;
         private bool multiplayer, fetchingStandings;
-        private bool showPersonalResults;
+        private int resultsView;
+        private static readonly string[] ResultViews = { "All Pilots", "My Runs", "Local Archive" };
+        private string standingsUpdated;
         private bool keepPersonalResults = true;
         private System.Collections.Generic.List<PersonalResult> personalResults;
         private int personalPage;
@@ -56,7 +58,7 @@ namespace Kspsr.KspMod
         private bool busy;
         private bool catalogLoaded;
         private ChallengeSkin theme;
-        private static readonly string[] Tabs = { "Challenges", "Leaderboard", "Head to Head", "Settings" };
+        private static readonly string[] Tabs = { "Challenges", "Leaderboard", "Head to Head", "Account" };
         private Vector2 scroll;
         private int tab;
         private HeadToHeadMatch match;
@@ -115,7 +117,7 @@ namespace Kspsr.KspMod
                 if (onlineMode)
                 {
                     string normalized;
-                    if (OnlineSettings.ValidateUrl(apiUrl, out normalized) != null) throw new InvalidOperationException("Stored server URL is not permitted. Open Settings to update it.");
+                    if (OnlineSettings.ValidateUrl(apiUrl, out normalized) != null) throw new InvalidOperationException("Stored server URL is not permitted. Open Account to update it.");
                     client = new RankedApiClient(normalized, token);
                 }
                 StartCoroutine(Refresh());
@@ -142,6 +144,7 @@ namespace Kspsr.KspMod
 
         private IEnumerator Refresh()
         {
+            RefreshPersonalResults();
             if (!onlineMode) { LoadOfflineCatalog(); yield break; }
             busy = true;
             connection = "Connecting…";
@@ -155,7 +158,7 @@ namespace Kspsr.KspMod
             catalogLoaded = false;
             connectedAccount = null;
             if (client == null || !OnlineSettings.ValidToken(token))
-            { connection = "Account required"; message = "Enter a server URL and account token in Settings."; busy = false; yield break; }
+            { connection = "Account required"; message = "Enter a server URL and account token in Account."; busy = false; yield break; }
             ApiReply<Health> health = null;
             yield return client.Ready(reply => health = reply);
             if (health == null || !health.Success || health.Value.apiVersion != "1" || health.Value.status != "ready")
@@ -463,7 +466,7 @@ namespace Kspsr.KspMod
                 ? "The server draws a seed when you start. Your budget and part limit appear in the SPH."
                 : "The server draws a seed when you start. Your budget and delta-v limits appear in the VAB.");
             else DrawPracticeSeed(selected.id == "first-dock");
-            var keep = GUILayout.Toggle(keepPersonalResults, "Save my finishes to Personal Runs on this computer");
+            var keep = GUILayout.Toggle(keepPersonalResults, "Save my finishes to Local Archive on this computer");
             if (keep != keepPersonalResults)
             {
                 keepPersonalResults = keep;
@@ -605,7 +608,7 @@ namespace Kspsr.KspMod
         private void DrawConnect(string prompt)
         {
             Text(prompt);
-            if (GUILayout.Button("Account Settings", GUILayout.Width(210)))
+            if (GUILayout.Button("Account", GUILayout.Width(210)))
             {
                 draftOnline = true;
                 tab = 3;
@@ -631,6 +634,7 @@ namespace Kspsr.KspMod
                     yield break;
                 }
                 standings = data.items;
+                standingsUpdated = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
                 standingsError = null;
             }
             finally { fetchingStandings = false; }
@@ -640,7 +644,8 @@ namespace Kspsr.KspMod
         {
             GUILayout.Label("Multiplayer Leaderboard", theme.Heading);
             if (!onlineMode) { DrawConnect("Connect to view head-to-head standings."); return; }
-            Text("Head to Head  ·  Most wins, then fewest losses  ·  Updates every 30s");
+            Text("Most wins, then fewest losses  ·  Updates every 30s");
+            if (standings != null) Text("Last updated " + standingsUpdated + " local time");
             if (standingsError != null)
                 Text(standingsError + (standings != null ? " Showing the last update." : " Use Refresh to retry."));
             else if (fetchingStandings || standings == null) Text("Updating standings…");
@@ -667,14 +672,15 @@ namespace Kspsr.KspMod
 
         private void DrawLeaderboard()
         {
-            var view = GUILayout.Toolbar(showPersonalResults ? 1 : 0, new[] { "Online", "Personal Runs" });
-            if ((view == 1) != showPersonalResults)
+            var view = GUILayout.Toolbar(resultsView, ResultViews);
+            if (view != resultsView)
             {
-                showPersonalResults = view == 1;
+                resultsView = view;
                 personalPage = 0;
+                scroll = Vector2.zero;
                 RefreshPersonalResults();
             }
-            if (showPersonalResults) { DrawPersonalResults(); return; }
+            if (resultsView != 0) { DrawPersonalResults(); return; }
             if (!onlineMode) { DrawConnect("Connect your pilot account to view online runs."); return; }
             Text(board?.ordering == "submittedAtDescending" ? "Completed runs · Newest first" : "Three fastest official finishes per pilot");
             if (leaderboardError.Length > 0) Text(leaderboardError + " Use Refresh to retry.");
@@ -693,6 +699,7 @@ namespace Kspsr.KspMod
                     if (GUILayout.Button(expandedRun == run ? "Hide" : "Details", GUILayout.Width(96)))
                         expandedRun = expandedRun == run ? null : run;
                     GUILayout.EndHorizontal();
+                    Text("Submitted " + RunHistory.DateLabel(run.submittedAt));
                     if (run.metrics != null)
                     {
                         var metrics = run.metrics;
@@ -714,7 +721,6 @@ namespace Kspsr.KspMod
                                 ? "Docked at Kerbin | Player port " + metrics.completion.playerPortFlightId + " | Target port " + metrics.completion.targetPortFlightId
                                 : "Flag " + metrics.completion.flagName + " | Kerbal " + metrics.completion.kerbalName);
                     }
-                    if (expandedRun == run) Text("Submitted " + run.submittedAt);
                     GUILayout.EndVertical();
                 }
             }
@@ -723,15 +729,28 @@ namespace Kspsr.KspMod
         private void DrawPersonalResults()
         {
             if (personalResults == null) personalResults = PersonalRuns.Read();
-            Text("Finishes saved on this computer · Fastest real time first");
-            var results = personalResults.FindAll(item => item.challengeId == selected.id);
-            if (results.Count == 0) { Text("No personal finishes saved for this challenge."); return; }
+            bool mine = resultsView == 1;
+            var pilot = connectedAccount?.username ?? savedPilot;
+            var results = RunHistory.Select(personalResults, selected.id, participant, pilot,
+                mine, connectedAccount == null ? null : board?.items);
+            if (mine)
+            {
+                Text("My finishes  ·  Fastest first  ·  " + (string.IsNullOrEmpty(pilot) ? participant : pilot));
+                if (connectedAccount == null) Text("Local results only. Connect in Account to include ranked finishes.");
+                else if (leaderboardError.Length > 0) Text(leaderboardError + " Showing local results only.");
+                else if (board == null) Text(busy ? "Loading online results…" : "Online results unavailable.");
+                else Text("Local saves and up to three ranked finishes from the top 100.");
+            }
+            else Text("All pilots saved on this computer  ·  Fastest first");
+            if (results.Count == 0) { Text("No matching finishes for this challenge."); return; }
             const int pageSize = 15;
             personalPage = Math.Min(personalPage, (results.Count - 1) / pageSize);
             for (int i = personalPage * pageSize; i < Math.Min(results.Count, (personalPage + 1) * pageSize); i++)
             {
-                var item = results[i];
+                var row = results[i];
+                var item = row.Result;
                 GUILayout.BeginVertical(GUI.skin.box);
+                Text(row.Source + "  ·  " + RunHistory.DateLabel(item.finishedAt));
                 Text(item.pilot + " · " + (item.official ? "Official · server-checked" : item.mode) + " · Seed " + item.seed);
                 Text("Real " + DisplayTime.Format(item.realSeconds) + " | Game " + DisplayTime.Format(item.gameSeconds));
                 GUILayout.EndVertical();

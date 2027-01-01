@@ -40,7 +40,7 @@ namespace Kspsr.KspMod
         {
             if (!File.Exists(path)) return "";
             var token = LoadPrivateText(path).Trim();
-            if (!ValidToken(token)) throw new IOException("Stored account token is invalid. Enter a new token in Settings.");
+            if (!ValidToken(token)) throw new IOException("Stored account token is invalid. Enter a new token in Account.");
             return token;
         }
         internal static void SaveToken(string path, string token)

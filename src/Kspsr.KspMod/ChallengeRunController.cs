@@ -320,7 +320,7 @@ namespace Kspsr.KspMod
             soloElapsedOffset = 0;
             matchRoundEndPending = false;
             if (!OnlineSettings.ValidToken(accountToken) || account == null || string.IsNullOrEmpty(account.userId) || string.IsNullOrEmpty(account.username))
-            { done("Connect a pilot account in Settings before starting an online run."); yield break; }
+            { done("Connect a pilot account in Account before starting an online run."); yield break; }
             if (!ValidName(account.username.Trim(), 48)) { done("Connect a valid pilot account before starting an online run."); yield break; }
             var installError = OfficialInstallError();
             if (installError != null) { done(installError); yield break; }
@@ -2651,8 +2651,8 @@ namespace Kspsr.KspMod
                 else Text(run.metrics.completion.kerbalName + " planted " + run.metrics.completion.flagName + " on " + FlagBody);
                 Text(run.submission);
                 if (run.serverOfficial && !matchRun && !run.serverLocalOnly) Text("Official result recorded. The online board shows your three fastest finishes.");
-                if (run.personalSaved) Text("Finish saved to Personal Runs on this computer.");
-                else if (GUILayout.Button("Save finish to Personal Runs")) SavePersonalFinish();
+                if (run.personalSaved) Text("Finish saved to Local Archive on this computer.");
+                else if (GUILayout.Button("Save finish to Local Archive")) SavePersonalFinish();
                 if (GUILayout.Button("Download completed run data")) ExportRunData(false);
                 GUI.enabled = !busy;
                 if (pendingReport && GUILayout.Button("Submit / retry run report")) StartCoroutine(Submit());
