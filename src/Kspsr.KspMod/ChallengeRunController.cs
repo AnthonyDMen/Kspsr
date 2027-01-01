@@ -220,7 +220,7 @@ namespace Kspsr.KspMod
                     PendingDiscard pending = null;
                     try { pending = DiscardOutbox.Load(DiscardDirectory, path); }
                     catch (Exception exception) { UnityEngine.Debug.LogWarning("[KSPSR] Preserved an invalid pending discard: " + exception.GetType().Name); }
-                    if (pending == null) continue;
+                    if (pending == null || !RankedApiClient.Allowed(pending.apiUrl)) continue;
                     RankedApiClient sender = null;
                     try
                     {

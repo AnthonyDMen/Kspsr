@@ -26,6 +26,29 @@ namespace Kspsr.KspMod
     // Coroutine-based asynchronous I/O runs on Unity's player loop and never blocks it.
     public sealed class RankedApiClient : IDisposable
     {
+        // Session-only grant. Old settings and pending discards cannot opt a pilot in.
+        private static string allowedOrigin;
+        private static readonly HashSet<RankedApiClient> active = new HashSet<RankedApiClient>();
+        private static bool connected;
+        internal static bool Allowed(string origin) => connected && allowedOrigin != null && allowedOrigin == origin;
+        private bool Permitted(string path) => Allowed(baseUrl) ||
+            (allowedOrigin == baseUrl && (path == "/api/v1/health/ready" || path == "/api/v1/account/me"));
+        internal static void Confirm(string origin)
+        {
+            if (origin == allowedOrigin) connected = true;
+        }
+        internal static void Allow(string origin)
+        {
+            if (!Allowed(origin)) StopSharing();
+            allowedOrigin = origin;
+        }
+        internal static void StopSharing()
+        {
+            connected = false;
+            allowedOrigin = null;
+            foreach (var sender in new List<RankedApiClient>(active)) sender.Dispose();
+        }
+
         private readonly string baseUrl;
         private readonly string accountToken;
         private readonly HashSet<UnityWebRequest> pending = new HashSet<UnityWebRequest>();
@@ -159,6 +182,7 @@ namespace Kspsr.KspMod
 
         private IEnumerator Send<T>(string method, string path, string json, Action<ApiReply<T>> done, bool accountAuth = false) where T : class
         {
+            if (!Permitted(path)) { done(new ApiReply<T> { Error = "Online sharing is off." }); yield break; }
             if (disposed) { done(new ApiReply<T> { Error = "API client was closed." }); yield break; }
             var pin = LocalLanPin();
             if (UseManagedLan(pin))
@@ -185,19 +209,21 @@ namespace Kspsr.KspMod
                     request.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(json));
                     request.SetRequestHeader("Content-Type", "application/json");
                 }
+                active.Add(this);
                 pending.Add(request);
                 operation = request.SendWebRequest();
             }
             catch (Exception exception) { setupError = AttemptClientPolicy.SafeError("API request could not start: " + exception.Message); }
             if (setupError != null)
             {
-                if (request != null) { pending.Remove(request); request.Dispose(); }
+                if (request != null) { pending.Remove(request); ReleaseIfIdle(); request.Dispose(); }
                 done(new ApiReply<T> { Error = setupError });
                 yield break;
             }
             try
             {
                 yield return operation;
+                if (!Permitted(path)) { done(new ApiReply<T> { Error = "Online sharing is off." }); yield break; }
                 if (disposed) { done(new ApiReply<T> { Error = "API request was interrupted." }); yield break; }
                 var rejected = lanPin != null && lanPin.Rejected;
                 var connectionError = rejected ? "The LAN server certificate did not match the installed pin or its validity dates. Check the clock and install the current server LAN ZIP."
@@ -221,11 +247,12 @@ namespace Kspsr.KspMod
                 }
                 done(reply);
             }
-            finally { pending.Remove(request); request.Dispose(); }
+            finally { pending.Remove(request); ReleaseIfIdle(); request.Dispose(); }
         }
 
         private IEnumerator SendManaged<T>(string method, string path, string json, bool accountAuth, string pin, Action<ApiReply<T>> done) where T : class
         {
+            if (disposed || !Permitted(path)) { done(new ApiReply<T> { Error = "Online sharing is off." }); yield break; }
             PinnedLanRequest request = null;
             string setupError = null;
             try { request = new PinnedLanRequest(baseUrl + path, method, json, accountAuth ? accountToken : null, pin); }
@@ -235,11 +262,13 @@ namespace Kspsr.KspMod
                 done(new ApiReply<T> { Error = setupError, TransientFailure = true });
                 yield break;
             }
+            active.Add(this);
             pendingLan.Add(request);
             var work = Task.Run(request.Run);
             try
             {
                 while (!work.IsCompleted && !disposed) yield return null;
+                if (!Permitted(path)) { done(new ApiReply<T> { Error = "Online sharing is off." }); yield break; }
                 if (disposed) { done(new ApiReply<T> { Error = "API request was interrupted." }); yield break; }
                 if (work.IsFaulted)
                 {
@@ -257,7 +286,7 @@ namespace Kspsr.KspMod
             }
             finally
             {
-                pendingLan.Remove(request);
+                pendingLan.Remove(request); ReleaseIfIdle();
                 if (!work.IsCompleted) request.Abort();
             }
         }
@@ -296,8 +325,14 @@ namespace Kspsr.KspMod
             return reply;
         }
 
+        private void ReleaseIfIdle()
+        {
+            if (pending.Count == 0 && pendingLan.Count == 0) active.Remove(this);
+        }
+
         public void Dispose()
         {
+            active.Remove(this);
             disposed = true;
             foreach (var request in new List<UnityWebRequest>(pending)) request.Abort();
             pending.Clear();

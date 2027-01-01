@@ -25,6 +25,10 @@ During a run, **Download run data** saves a JSON snapshot in `KSPSR Run Exports`
 
 ## Privacy and account safety
 
+Starting with v0.1.30 each KSP session starts offline, including upgrades with a saved account. In **Account → Online account**, verify the server URL, enter your token, review the notice and check the consent box before **Save and Connect**. Testing latency requests server readiness. The server returns the pilot identity, rules, challenges, seeds, standings, match state, acknowledgments and verification decisions. Reconnecting may retry cancellations for that server.
+
+The shield in the Space Center AppLauncher opens **Account**. Select **Stop sharing and switch offline** to end network activity. Doing so during a run can interrupt scoring. Previously sent data remains on the server. To request a private copy or removal, sign in to the [Pilot account](https://kspsr.com/account.html) and use **Send report**. For other servers, contact the operator of that server. Never include a password or token in a request.
+
 Offline practice needs no account. Connecting sends your pilot token to the server you select. Check the address before pasting it. The public server is https://kspsr.com. While connected, the mod reports online presence. Official play sends game and mod version information, selected file fingerprints, craft measurements, timing and progress checkpoints. Pilot names and accepted results can appear publicly. See [what KSPSR shares](https://kspsr.com/about.html#data-and-privacy).
 
 Keep GameData/KSPSR/PluginData private. The saved token uses Windows account encryption or an owner-only file on Linux. On shared computers, choose **Disconnect and forget this account** and revoke the token on the website. Local Archive is shared by pilots using the same installation. Review run exports before sharing them.

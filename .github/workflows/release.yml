@@ -63,4 +63,4 @@ jobs:
           gh release create "v$version" --target "$GITHUB_SHA" \
             dist/kspsr-mod.zip dist/kspsr-launcher-linux.zip kspsr-launcher-windows.zip \
             --title "KSPSR v$version" \
-            --notes "Development build for KSP 1.12.5. Official solo play supports Windows and Linux Steam and requires a server running the matching seed policy. Official runs require base-game parts, no DLC, and KSPSR as the only mod. Head to Head uses a separate integrity baseline for each platform."
+            --notes-file RELEASE.md

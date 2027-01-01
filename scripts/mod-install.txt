@@ -4,7 +4,12 @@ KSPSR Season 0 for Kerbal Space Program 1.12.5
 2. Copy GameData/KSPSR in this ZIP into the game's GameData folder.
 3. Select Timed Challenges on the KSP main menu. The footer shows the
    installed version, which also appears in VERSION.txt in this ZIP.
-4. Choose Offline practice, or enter a server URL and pilot token in Account.
+4. Each KSP session starts offline. For online play open Account, select
+   Online account, verify the URL, enter your pilot token, read and accept
+   the data notice, then select Save and Connect. The Space Center shield
+   opens Account. Stop sharing switches offline and can interrupt a run.
+   To review or remove server data, sign in on the server website and use
+   Send report. Never put your token in a report.
 
 Official Solo and Head to Head support clean KSP 1.12.5.3190 Steam installations
 on Windows and Linux with KSPSR installed by itself. Official runs use base-game parts only, with no DLC.
@@ -12,3 +17,11 @@ The launchers are optional. Kerbal Space Program is installed separately.
 
 Download run data writes a JSON copy to KSPSR Run Exports inside your KSP
 folder. The export contains run data without account or attempt credentials.
+
+Online play sends authentication, presence, platform and version details,
+selected file fingerprints, run and match IDs, lobby actions, timing, craft
+measurements, checkpoints and results. The server returns readiness, pilot
+identity, challenges, seeds, rules, standings, match status, checkpoint
+acknowledgments and verification decisions. Reconnecting can retry pending
+cancellations. Accepted results and pilot names may be public.
+Source and MIT license: https://github.com/AnthonyDMen/Kspsr

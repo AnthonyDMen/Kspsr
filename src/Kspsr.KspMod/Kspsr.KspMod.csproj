@@ -4,7 +4,7 @@
     <TargetFramework>net472</TargetFramework>
     <LangVersion>7.3</LangVersion>
     <AssemblyName>KSPSR</AssemblyName>
-    <Version>0.1.29</Version>
+    <Version>0.1.30</Version>
     <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
     <RootNamespace>Kspsr.KspMod</RootNamespace>
     <ImplicitUsings>disable</ImplicitUsings>
@@ -20,6 +20,7 @@
     <Reference Include="Assembly-CSharp"><HintPath>$(KspManagedPath)/Assembly-CSharp.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="UnityEngine"><HintPath>$(KspManagedPath)/UnityEngine.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="UnityEngine.CoreModule"><HintPath>$(KspManagedPath)/UnityEngine.CoreModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.AnimationModule"><HintPath>$(KspManagedPath)/UnityEngine.AnimationModule.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="UnityEngine.PhysicsModule"><HintPath>$(KspManagedPath)/UnityEngine.PhysicsModule.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="UnityEngine.IMGUIModule"><HintPath>$(KspManagedPath)/UnityEngine.IMGUIModule.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="UnityEngine.TextRenderingModule"><HintPath>$(KspManagedPath)/UnityEngine.TextRenderingModule.dll</HintPath><Private>false</Private></Reference>

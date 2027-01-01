@@ -7,7 +7,7 @@ namespace Kspsr.KspMod
 {
     // Created before any save is loaded; the same panel also serves Space Center.
     [KSPAddon(KSPAddon.Startup.MainMenu, true)]
-    public sealed class ChallengePanel : MonoBehaviour
+    public sealed partial class ChallengePanel : MonoBehaviour
     {
         private static ChallengePanel instance;
         public static ChallengePanel Instance { get { return instance; } }
@@ -103,7 +103,7 @@ namespace Kspsr.KspMod
                         host.Contains("/") || host.Contains("\\") || !int.TryParse(portText, out port) || port < 1 || port > 65535)
                         throw new InvalidOperationException("API settings must provide http/https scheme, a host, and a port from 1 to 65535.");
                     apiUrl = new UriBuilder(scheme, host, port).Uri.GetLeftPart(UriPartial.Authority);
-                    onlineMode = string.Equals(config.GetValue("mode"), "online", StringComparison.Ordinal);
+                    onlineMode = false; // Consent expires when KSP closes.
                     participant = config.GetValue("participantLabel") ?? participant;
                     keepPersonalResults = !string.Equals(config.GetValue("keepPersonalResults"), "false", StringComparison.OrdinalIgnoreCase);
                     if (File.Exists(tokenPath)) savedPilot = config.GetValue("savedPilot") ?? "";
@@ -114,12 +114,6 @@ namespace Kspsr.KspMod
                 draftUrl = apiUrl;
                 draftOnline = onlineMode;
                 if (File.Exists(tokenPath)) { token = OnlineSettings.LoadToken(tokenPath); draftToken = token; }
-                if (onlineMode)
-                {
-                    string normalized;
-                    if (OnlineSettings.ValidateUrl(apiUrl, out normalized) != null) throw new InvalidOperationException("Stored server URL is not permitted. Open Account to update it.");
-                    client = new RankedApiClient(normalized, token);
-                }
                 StartCoroutine(Refresh());
             }
             catch (Exception exception)
@@ -277,6 +271,7 @@ namespace Kspsr.KspMod
 
         private void LateUpdate()
         {
+            UpdatePrivacyButton();
             if (standingsClient != client || !onlineMode)
             {
                 standingsClient = client;
@@ -420,7 +415,7 @@ namespace Kspsr.KspMod
             if (tab == 0 && selected != null) DrawStart();
             if (tab == 3)
             {
-                GUI.enabled = CanChangeSettings;
+                GUI.enabled = CanChangeSettings && (!draftOnline || (consent && !onlineMode));
                 if (GUILayout.Button(draftOnline ? "Save and Connect" : "Use Offline Practice", theme.Primary,
                     GUILayout.Width(305), GUILayout.Height(44))) StartCoroutine(ApplySettings());
                 GUI.enabled = true;
@@ -435,7 +430,7 @@ namespace Kspsr.KspMod
             GUI.enabled = true;
             if ((runType == 1) == onlineMode) return;
             draftOnline = runType == 1;
-            if (draftOnline && !OnlineSettings.ValidToken(draftToken))
+            if (draftOnline && (!consent || !OnlineSettings.ValidToken(draftToken)))
             {
                 tab = 3;
                 scroll = Vector2.zero;
@@ -1093,17 +1088,21 @@ namespace Kspsr.KspMod
         private void DrawSettings()
         {
             var controller = ChallengeRunController.Instance;
+            DrawPrivacy();
             var canChange = CanChangeSettings;
+            GUI.enabled = canChange;
             GUILayout.Label("Connection", theme.Heading);
             var selectedMode = GUILayout.Toolbar(draftOnline ? 1 : 0, new[] { "Offline practice", "Online account" });
             draftOnline = selectedMode == 1;
             if (draftOnline)
             {
+                GUI.enabled = canChange && !onlineMode;
+                var previousUrl = draftUrl;
                 Text("Server URL");
                 draftUrl = GUILayout.TextField(draftUrl, 256);
                 if (packagedServerUrl != null && !string.Equals(draftUrl, packagedServerUrl, StringComparison.OrdinalIgnoreCase)
                     && GUILayout.Button("Use LAN ZIP server address")) draftUrl = packagedServerUrl;
-                GUI.enabled = canChange;
+                GUI.enabled = canChange && !onlineMode;
                 GUILayout.BeginHorizontal();
                 if (GUILayout.Button("Paste server URL"))
                 {
@@ -1111,14 +1110,20 @@ namespace Kspsr.KspMod
                     if (copiedUrl.Length > 0) draftUrl = copiedUrl;
                     latencyResult = "";
                 }
+                if (draftUrl != previousUrl) { consent = false; draftToken = ""; latencyResult = ""; }
+                GUI.enabled = canChange && consent;
                 if (GUILayout.Button("Test server latency")) StartCoroutine(TestServerLatency(draftUrl));
                 GUILayout.EndHorizontal();
-                GUI.enabled = true;
+                GUI.enabled = canChange && !onlineMode;
                 if (!string.IsNullOrEmpty(latencyResult)) Text(latencyResult);
                 Text("Account token from the server website");
+                var previousToken = draftToken;
                 draftToken = GUILayout.PasswordField(draftToken, '*', 128);
                 if (GUILayout.Button("Paste token from clipboard")) draftToken = (GUIUtility.systemCopyBuffer ?? "").Trim();
-                Text("Connecting another pilot replaces this installation's saved token.");
+                if (previousToken != draftToken) consent = false;
+                GUI.enabled = true;
+                DrawConsent();
+                Text(onlineMode ? "Stop sharing before changing pilot or server." : "Connecting another pilot replaces this installation's saved token.");
                 GUI.enabled = canChange && !string.IsNullOrEmpty(token);
                 if (GUILayout.Button("Disconnect and forget this account")) ForgetAccount();
                 GUI.enabled = true;
@@ -1134,6 +1139,7 @@ namespace Kspsr.KspMod
                     SaveParticipant();
                 }
             }
+            GUI.enabled = true;
             if (controller != null && controller.HasRun) Text("Finish the current run before changing connection settings.");
         }
 
@@ -1143,6 +1149,8 @@ namespace Kspsr.KspMod
             var error = OnlineSettings.ValidateUrl(url, out origin);
             if (error != null) { latencyResult = error; yield break; }
 
+            if (!consent || (onlineMode && !RankedApiClient.Allowed(origin))) { latencyResult = "Switch offline before testing another server."; yield break; }
+            RankedApiClient.Allow(origin);
             testingLatency = true;
             var samples = new double[5];
             try
@@ -1172,7 +1180,7 @@ namespace Kspsr.KspMod
                 Array.Sort(samples);
                 latencyResult = $"API response from {origin}: {samples[2]:0} ms median ({samples[0]:0}–{samples[4]:0} ms, 5/5 replies).";
             }
-            finally { testingLatency = false; }
+            finally { testingLatency = false; if (!onlineMode) RankedApiClient.StopSharing(); }
         }
 
         private void ForgetAccount()
@@ -1182,6 +1190,7 @@ namespace Kspsr.KspMod
                 if (!string.IsNullOrEmpty(tokenPath) && File.Exists(tokenPath)) File.Delete(tokenPath);
             }
             catch (Exception) { message = "Could not remove the saved account token."; return; }
+            RevokeConsent();
             token = draftToken = "";
             savedPilot = "";
             onlineMode = draftOnline = false;
@@ -1215,6 +1224,7 @@ namespace Kspsr.KspMod
                 try { SaveConnectionSettings(false, apiUrl); }
                 catch (Exception) { failure = "Could not save offline settings."; }
                 if (failure != null) { message = failure; busy = false; yield break; }
+                RevokeConsent();
                 onlineMode = false; message = "";
                 LoadOfflineCatalog();
                 yield break;
@@ -1223,6 +1233,9 @@ namespace Kspsr.KspMod
             var error = OnlineSettings.ValidateUrl(draftUrl, out normalized);
             if (error != null || !OnlineSettings.ValidToken(draftToken))
             { message = error ?? "Enter a valid account token from the server website."; busy = false; yield break; }
+            if (!consent || (onlineMode && !RankedApiClient.Allowed(normalized)))
+            { message = "Switch offline before changing servers, then review sharing in Account."; busy = false; yield break; }
+            RankedApiClient.Allow(normalized);
             RankedApiClient candidate = null;
             try
             {
@@ -1246,16 +1259,19 @@ namespace Kspsr.KspMod
                 catch (Exception) { failure = "Could not save the account token and settings securely on this computer."; }
                 if (failure != null) { message = failure; yield break; }
                 if (client != null) client.Dispose();
+                RankedApiClient.Confirm(normalized);
                 client = candidate; candidate = null;
                 apiUrl = normalized; draftUrl = normalized; token = draftToken; onlineMode = true; connectedAccount = identity.Value;
                 yield return Refresh();
             }
-            finally { if (candidate != null) candidate.Dispose(); busy = false; }
+            finally { if (candidate != null) candidate.Dispose(); if (!onlineMode) RankedApiClient.StopSharing(); busy = false; }
         }
 
         public void OnDestroy()
         {
             if (instance != this) return;
+            RemovePrivacyButton();
+            RevokeConsent();
             if (client != null) client.Dispose();
             StopAllCoroutines();
             if (spaceCenterLocked) InputLockManager.RemoveControlLock(SpaceCenterLock);
