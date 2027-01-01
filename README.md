@@ -23,6 +23,12 @@ Official solo runs require the Steam build of KSP 1.12.5.3190 on Windows or Linu
 
 During a run, **Download run data** saves a JSON snapshot in `KSPSR Run Exports` inside the KSP folder. **Stop and download run data** exports and exits the attempt. For an active head-to-head round, choose the forfeit-and-download option in the forfeit confirmation. After a finish, **Download completed run data** saves a copy while normal online submission continues. The web leaderboard shows each pilot’s three fastest official solo finishes per challenge. Use the challenge screen to choose whether to save finishes automatically to **Local Archive** on this computer, or save an individual finish from the results screen. Exports include run IDs, seed, timing, and available evidence. The game and account tokens stay private.
 
+## Privacy and account safety
+
+Offline practice needs no account. Connecting sends your pilot token to the server you select. Check the address before pasting it. The public server is https://kspsr.com. While connected, the mod reports online presence. Official play sends game and mod version information, selected file fingerprints, craft measurements, timing and progress checkpoints. Pilot names and accepted results can appear publicly. See [what KSPSR shares](https://kspsr.com/about.html#data-and-privacy).
+
+Keep GameData/KSPSR/PluginData private. The saved token uses Windows account encryption or an owner-only file on Linux. On shared computers, choose **Disconnect and forget this account** and revoke the token on the website. Local Archive is shared by pilots using the same installation. Review run exports before sharing them.
+
 ## Build
 
 The mod targets .NET Framework 4.7.2. Set `KSP_MANAGED_PATH` to your own KSP 1.12.5 `KSP_Data/Managed` folder, then build `src/Kspsr.KspMod/Kspsr.KspMod.csproj` with a compatible .NET SDK. Game assemblies are local references and are not redistributed.

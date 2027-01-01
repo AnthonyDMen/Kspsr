@@ -9,7 +9,7 @@ You need your own installed KSP 1.12.5.
    python3 kspsr_launcher.py
 2. Select the KSP installation folder containing KSP.x86_64. Choose a new KSPSR instance folder and select Create instance, or select a KSPSR instance you already made.
 3. With KSP closed, use Update from GitHub. If you have the standard mod ZIP, select it under KSPSR mod ZIP and use Install / update mod. Then select Launch KSPSR.
-4. For online play, enter the server URL and pilot token from your Pilot account page in KSPSR Settings.
+4. For online play, enter the server URL and pilot token from your Pilot account page in Timed Challenges > Account > Online account.
 
 For a LAN playtest, download the LAN ZIP from the test server and use Install LAN ZIP. This installs the certificate pin for that server.
 
